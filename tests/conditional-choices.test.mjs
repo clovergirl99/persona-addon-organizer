@@ -1,0 +1,209 @@
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseHTML } from 'linkedom';
+const source = readFileSync(new URL('../frontend.js', import.meta.url), 'utf8');
+const model = runInNewContext(source.split('// src/frontend.ts')[0] + '\n({normalizeLayout,variantFamilies,matchingVariant,planAddonChoice})');
+const ids = ['adult25', 'adult30', 'teen16', 'child8', 'catAdult', 'catTeen', 'catChild', 'shy'];
+const rawLayout = () => ({ categories: [], groups: [
+  { id: 'adult', name: 'Adult', addonIds: ['adult25', 'adult30'], selectionSet: 'Age' },
+  { id: 'teen', name: 'Teen', addonIds: ['teen16'], selectionSet: 'Age' },
+  { id: 'child', name: 'Child', addonIds: ['child8'], selectionSet: 'Age' },
+  { id: 'species', name: 'Demihuman', addonIds: ['catAdult', 'catTeen', 'catChild'] },
+  { id: 'personality', name: 'Personality', addonIds: ['shy'] },
+], variants: {
+  catAdult: { family: 'Cat demihuman', when: 'group:adult' },
+  catTeen: { family: 'Cat demihuman', when: 'group:teen' },
+  catChild: { family: 'Cat demihuman', when: 'group:child' },
+} });
+const layout = () => model.normalizeLayout(rawLayout(), ids);
+const addons = () => ids.map(id => ({ id, enabled: false }));
+const plan = (states, action, families, order = []) => structuredClone(model.planAddonChoice(layout(), addons(), states, order, families, action));
+
+test('Adult + Cat selects only the adult version and keeps unrelated add-ons', () => {
+  const p = plan({ adult25: true, shy: true }, { family: 'Cat demihuman' });
+  assert.equal(p.states.catAdult, true); assert.equal(p.states.catTeen, false); assert.equal(p.states.catChild, false);
+  assert.equal(p.states.adult25, true); assert.equal(p.states.shy, true); assert.equal(p.order.at(-1), 'catAdult');
+});
+test('changing age switches an already chosen Cat version', () => {
+  const p = plan({ adult25: true, catAdult: true, shy: true }, { addonId: 'teen16' }, ['cat demihuman'], ['adult25', 'catAdult']);
+  assert.equal(p.states.adult25, false); assert.equal(p.states.teen16, true); assert.equal(p.states.catAdult, false);
+  assert.equal(p.states.catTeen, true); assert.equal(p.states.catChild, false); assert.equal(p.states.shy, true);
+  assert.equal(p.order.at(-1), 'catTeen');
+});
+test('another adult age remains exclusive and keeps the adult-cat avatar last', () => {
+  const p = plan({ adult25: true, catAdult: true }, { addonId: 'adult30' }, ['cat demihuman'], ['adult25', 'catAdult']);
+  assert.equal(p.states.adult25, false); assert.equal(p.states.adult30, true); assert.equal(p.states.catAdult, true);
+  assert.equal(p.order.at(-1), 'catAdult');
+});
+test('missing versions disable incompatible content and retain the pending choice', () => {
+  const l = layout(); delete l.variants.catTeen;
+  const p = structuredClone(model.planAddonChoice(l, addons(), { adult25: true, catAdult: true }, [], ['cat demihuman'], { addonId: 'teen16' }));
+  assert.equal(p.states.catAdult, false); assert.equal(p.states.catChild, false); assert.deepEqual(p.families, ['cat demihuman']);
+});
+test('no age and ambiguous ages cannot activate a conditional choice', () => {
+  assert.throws(() => plan({}, { family: 'Cat demihuman' }), /matching age/);
+  assert.throws(() => plan({ adult25: true, child8: true }, { family: 'Cat demihuman' }), /matching age/);
+});
+test('turning Cat off prevents later age changes from reenabling it', () => {
+  const off = plan({ adult25: true, catAdult: true }, { family: 'Cat demihuman' }, ['cat demihuman']);
+  const p = plan(off.states, { addonId: 'child8' }, off.families, off.order);
+  assert.equal(p.states.child8, true); assert.equal(p.states.catChild, false); assert.deepEqual(p.families, []);
+});
+test('a deleted context cannot silently select a different version', () => {
+  const raw = rawLayout(); raw.groups = raw.groups.filter(g => g.id !== 'adult');
+  const l = model.normalizeLayout(raw, ids);
+  assert.equal(model.matchingVariant(l, model.variantFamilies(l)[0], { adult25: true }), null);
+});
+test('an exact age mapping overrides the broader adult-group mapping', () => {
+  const l = layout(); l.variants.catChild.when = 'addon:adult30';
+  assert.equal(model.matchingVariant(l, model.variantFamilies(l)[0], { adult30: true }), 'catChild');
+});
+test('normalization preserves group avatars while pruning deleted add-on versions', () => {
+  const raw = rawLayout(); raw.groups[0].avatar = { image_id: 'adult-image', avatar_crop_image_id: 'crop' };
+  const l = structuredClone(model.normalizeLayout(raw, ids.filter(id => id !== 'catChild')));
+  assert.deepEqual(l.groups[0].avatar, raw.groups[0].avatar); assert.equal(l.groups[0].selectionSet, 'Age');
+  assert.equal(l.variants.catChild, undefined);
+});
+
+async function harness({ catAvatar = true, bound = false } = {}) {
+  const { document, window } = parseHTML('<html><body><div data-spindle-mount="chat_composer_above" data-spindle-scope="chat:chat-1:composer"></div><div role="dialog"><div class="_body_test" id="editor"></div></div><div id="popover"><div class="_addonPopoverHeader_test">Persona Add-Ons</div></div></body></html>');
+  Object.defineProperty(window.HTMLSelectElement.prototype, 'value', {
+    get() { return this.querySelector('option[selected]')?.value ?? this.querySelector('option')?.value ?? ''; },
+    set(value) { for (const option of this.querySelectorAll('option')) option.toggleAttribute('selected', option.value === value); }
+  });
+  let persona = { id: 'p', name: 'Test', metadata: { untouched: 'keep', addons: ids.filter(id => id !== 'catTeen').map(id => ({ id, label: id, content: 'text:' + id, enabled: false,
+    ...(['adult25', 'adult30'].includes(id) ? { avatar_image_id: 'adult-image' } : id === 'catAdult' && catAvatar ? { avatar_image_id: 'adult-cat-image' } : {}) })), attached_global_addons: [{ id: 'catTeen', enabled: false, avatar_image_id: 'teen-cat-image' }] } };
+  const globals = [{ id: 'catTeen', label: 'catTeen', content: 'teen cat' }];
+  let settings = { version: 1, personas: { p: rawLayout() } }, failPatch = false, nextRead = false, heldRead;
+  const chats = { 'chat-1': { id: 'chat-1', character_id: 'c', metadata: { custom_note: 'untouched', active_persona_id: 'p', persona_addon_states: { p: bound ? {} : { adult25: true }, other: { keep: true } }, persona_addon_toggle_order: { p: ['adult25'] } } }, 'chat-2': { id: 'chat-2', metadata: { active_persona_id: 'p' } } };
+  const writes = [], avatars = [], response = value => ({ ok: true, json: async () => structuredClone(value) });
+  const editor = document.getElementById('editor'), popover = document.getElementById('popover');
+  for (const id of ids) {
+    const card = document.createElement('div'); card.className = id === 'catTeen' ? '_addonCardGlobal_test' : '_addonCard_test';
+    if (id !== 'catTeen') { const input = document.createElement('input'); input.className = '_addonLabelInput_test'; input.value = id; card.append(input); }
+    editor.append(card);
+    const row = document.createElement('button'); row.className = '_popRowBtn_test'; row.dataset.addon = id;
+    row.innerHTML = '<span class="_personaMain_test"><span>' + id + '</span></span>'; popover.append(row);
+  }
+  let uuid = 0;
+  const ctx = { uuid: { v4: () => 'uuid-' + (++uuid) }, dom: { addStyle: () => () => {},
+    inject(target, html, position) { const el = document.createElement('div'); el.dataset.spindleExt = 'persona_addon_organizer'; el.innerHTML = html; target.insertAdjacentElement(position, el); return el; }, uninject: el => el.remove()
+  }, ui: { showConfirm: async () => ({ confirmed: true }) } };
+  const context = { ctx, document, window, console, structuredClone, FormData, Blob, requestAnimationFrame: () => {}, CustomEvent: window.CustomEvent,
+    fetch: async (url, init = {}) => {
+      if (url.includes('personaAddonOrganizer')) { if (init.method === 'PUT') settings = JSON.parse(init.body).value; return response({ value: settings }); }
+      if (url.includes('/settings/activePersonaId')) return response({ value: 'p' });
+      if (url.includes('/settings/characterPersonaBindings')) return response({ value: bound ? { c: { personaId: 'p', addonStates: { adult25: true } } } : {} });
+      if (url.startsWith('/api/v1/settings/')) return response({ value: '' });
+      const match = url.match(/^\/api\/v1\/chats\/([^/?]+)/);
+      if (match) {
+        const chat = chats[match[1]];
+        if (init.method === 'PATCH') { writes.push({ id: chat.id, body: JSON.parse(init.body) }); if (failPatch) return { ok: false, status: 500 }; Object.assign(chat.metadata, JSON.parse(init.body)); return response(chat); }
+        if (nextRead) { nextRead = false; await new Promise(resolve => { heldRead = resolve; }); }
+        return response(chat);
+      }
+      if (/\/personas\/p\/addons\//.test(url)) {
+        const id = url.split('/addons/')[1].split('/')[0], item = [...persona.metadata.addons, ...persona.metadata.attached_global_addons].find(a => a.id === id);
+        avatars.push({ id, method: init.method, headers: init.headers, body: init.body });
+        if (init.method === 'DELETE') { delete item.avatar_image_id; delete item.avatar_crop_image_id; }
+        else { const image = init.method === 'POST' ? { image_id: 'uploaded-image', avatar_crop_image_id: null } : JSON.parse(init.body); item.avatar_image_id = image.image_id; if (image.avatar_crop_image_id) item.avatar_crop_image_id = image.avatar_crop_image_id; else delete item.avatar_crop_image_id; }
+        return response(persona);
+      }
+      if (url === '/api/v1/personas/p') return response(persona);
+      if (url.startsWith('/api/v1/personas')) return response([persona]);
+      if (url.startsWith('/api/v1/global-addons')) return response(globals);
+      if (url === '/api/v1/characters/c') return response({ id: 'c', tags: [] });
+      return response([]);
+    }
+  };
+  const code = source.replace('  const observer = new MutationObserver(queueScan);', '  globalThis.api = {refreshData,mountEditor,mountChatPopover,chooseAddon,bindGroupAvatar,clearGroupAvatar,applyTagAutomation,layoutFor,mutateLayout,saved:()=>saveChain}; return;\n  const observer = new MutationObserver(queueScan);').replace(/export\s*\{\s*setup\s*\};?\s*$/, '');
+  runInNewContext(code + '\nsetup(ctx);', context); await context.api.refreshData(); await new Promise(resolve => setImmediate(resolve));
+  const avatar = () => { const rows = [...persona.metadata.addons, ...persona.metadata.attached_global_addons], m = chats['chat-1'].metadata; for (const id of [...m.persona_addon_toggle_order.p].reverse()) { const row = rows.find(a => a.id === id); if (row?.avatar_image_id && m.persona_addon_states.p[id]) return row.avatar_image_id; } return null; };
+  return { api: context.api, document, window, editor, popover, writes, avatars, chats, avatar, persona: () => structuredClone(persona), settings: () => structuredClone(settings),
+    setAvatar(id, image) { persona.metadata.addons.find(a => a.id === id).avatar_image_id = image; }, fail() { failPatch = true; },
+    hold() { nextRead = true; }, held: () => !!heldRead, release() { heldRead?.(); }, switchChat(id) { document.querySelector('[data-spindle-mount]').dataset.spindleScope = 'chat:' + id + ':composer'; } };
+}
+
+test('one chat-scoped save selects adult-cat and switches to attached-global teen-cat on an age change', async () => {
+  const h = await harness(); await h.api.chooseAddon('p', { family: 'Cat demihuman' });
+  assert.equal(h.writes.length, 1); assert.equal(h.avatar(), 'adult-cat-image');
+  assert.equal(h.chats['chat-1'].metadata.custom_note, 'untouched'); assert.equal(h.chats['chat-1'].metadata.persona_addon_states.other.keep, true);
+  await h.api.chooseAddon('p', { addonId: 'teen16' }); assert.equal(h.avatar(), 'teen-cat-image');
+  assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p.catAdult, false);
+  assert.equal(h.chats['chat-2'].metadata.persona_addon_states, undefined);
+  assert.equal(h.persona().metadata.addons[0].enabled, false);
+});
+test('a version with no avatar falls back to the adult image', async () => {
+  const h = await harness({ catAvatar: false }); await h.api.chooseAddon('p', { family: 'Cat demihuman' }); assert.equal(h.avatar(), 'adult-image');
+});
+test('selecting an imageless version uses its age avatar even after another add-on supplied art', async () => {
+  const h = await harness({ catAvatar: false }); h.setAvatar('shy', 'unrelated-image');
+  h.chats['chat-1'].metadata.persona_addon_states.p.shy = true;
+  h.chats['chat-1'].metadata.persona_addon_toggle_order.p.push('shy');
+  await h.api.chooseAddon('p', { family: 'Cat demihuman' });
+  assert.equal(h.avatar(), 'adult-image'); assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p.shy, true);
+});
+test('character-bound age snapshots work when chat overrides are empty', async () => {
+  const h = await harness({ bound: true }); await h.api.chooseAddon('p', { family: 'Cat demihuman' }); assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p.catAdult, true);
+});
+test('rapid selections are serialized and use the latest committed age', async () => {
+  const h = await harness(); await Promise.all([h.api.chooseAddon('p', { addonId: 'child8' }), h.api.chooseAddon('p', { family: 'Cat demihuman' })]);
+  assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p.catChild, true); assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p.catAdult, false);
+});
+test('a failed save cannot commit partial context or version state', async () => {
+  const h = await harness(), before = structuredClone(h.chats['chat-1'].metadata); h.fail(); await assert.rejects(h.api.chooseAddon('p', { addonId: 'child8' }), /500/); assert.deepEqual(h.chats['chat-1'].metadata, before);
+});
+test('a chat switch during a read prevents writing either chat', async () => {
+  const h = await harness(); h.hold(); const save = h.api.chooseAddon('p', { addonId: 'child8' });
+  while (!h.held()) await new Promise(resolve => setImmediate(resolve));
+  h.switchChat('chat-2'); h.release(); await assert.rejects(save, /changed/); assert.equal(h.writes.length, 0);
+});
+test('group upload uses multipart once and references its image for the other members', async () => {
+  const h = await harness(); await h.api.bindGroupAvatar('p', 'adult', null, new Blob(['image'], { type: 'image/png' }));
+  assert.deepEqual(h.avatars.map(a => [a.id, a.method]), [['adult25', 'POST'], ['adult30', 'PUT']]); assert.equal(h.avatars[0].headers['Content-Type'], undefined);
+  assert.equal(h.persona().metadata.addons[1].avatar_image_id, 'uploaded-image'); assert.equal(h.settings().personas.p.groups[0].avatar.image_id, 'uploaded-image');
+  assert.equal(h.persona().metadata.untouched, 'keep'); assert.equal(h.persona().metadata.addons[0].content, 'text:adult25');
+});
+test('clear group image removes inherited images but preserves later custom images', async () => {
+  const h = await harness(); await h.api.bindGroupAvatar('p', 'adult', { image_id: 'shared', avatar_crop_image_id: null });
+  h.setAvatar('adult30', 'custom'); await h.api.clearGroupAvatar('p', 'adult');
+  assert.equal(h.persona().metadata.addons[0].avatar_image_id, undefined); assert.equal(h.persona().metadata.addons[1].avatar_image_id, 'custom'); assert.equal(h.settings().personas.p.groups[0].avatar, undefined);
+});
+test('editor exposes group and conditional controls and picker shows one family choice', async () => {
+  const h = await harness(); h.api.mountEditor(h.editor);
+  assert.equal(h.editor.querySelector('[aria-label="Exclusive selection set for Adult"]').value, 'Age');
+  assert.ok(h.editor.querySelector('[aria-label="Upload avatar for Adult"]')); assert.equal(h.editor.querySelectorAll('[aria-label="Shared choice name"]').length, 8);
+  h.api.mountChatPopover(h.popover); assert.equal(h.popover.querySelectorAll('.pao-variant-choice').length, 1); assert.equal(h.popover.querySelector('.pao-variant-label').textContent, 'Cat demihuman'); assert.equal(h.popover.querySelectorAll('.pao-variant-hidden').length, 3);
+});
+
+test('external age changes reconcile the chosen family once and do not write repeatedly', async () => {
+  const h = await harness(); await h.api.chooseAddon('p', { family: 'Cat demihuman' });
+  const m = h.chats['chat-1'].metadata; m.persona_addon_states.p.adult25 = false; m.persona_addon_states.p.teen16 = true;
+  m.persona_addon_toggle_order.p.push('teen16');
+  await h.api.applyTagAutomation(); assert.equal(h.avatar(), 'teen-cat-image');
+  assert.equal(m.persona_addon_states.p.catAdult, false); assert.equal(m.persona_addon_states.p.catTeen, true);
+  const count = h.writes.length; await h.api.applyTagAutomation(); assert.equal(h.writes.length, count);
+});
+test('reconciliation preserves a later unrelated native avatar choice', async () => {
+  const h = await harness(); await h.api.chooseAddon('p', { family: 'Cat demihuman' });
+  h.setAvatar('shy', 'shy-image'); const m = h.chats['chat-1'].metadata;
+  m.persona_addon_states.p.shy = true; m.persona_addon_toggle_order.p.push('shy');
+  const count = h.writes.length; await h.api.applyTagAutomation();
+  assert.equal(h.writes.length, count); assert.equal(h.avatar(), 'shy-image');
+});
+test('group avatars work for attached global versions as well as local ones', async () => {
+  const h = await harness(); await h.api.bindGroupAvatar('p', 'species', { image_id: 'shared-cat', avatar_crop_image_id: null });
+  assert.equal(h.persona().metadata.attached_global_addons[0].avatar_image_id, 'shared-cat');
+  assert.deepEqual(h.avatars.map(a => a.id), ['catAdult', 'catTeen', 'catChild']);
+});
+test('rebuilding the picker restores one family row and clears obsolete hidden native rows', async () => {
+  const h = await harness(); h.api.mountChatPopover(h.popover);
+  await h.api.chooseAddon('p', { family: 'Cat demihuman' }); h.api.mountChatPopover(h.popover);
+  assert.equal(h.popover.querySelectorAll('.pao-variant-choice').length, 1);
+  h.api.mutateLayout('p', draft => { draft.variants = {}; }, 'Clear mappings');
+  h.api.mountChatPopover(h.popover);
+  assert.equal(h.popover.querySelectorAll('.pao-variant-choice').length, 0);
+  assert.equal(h.popover.querySelectorAll('.pao-variant-hidden').length, 0);
+});

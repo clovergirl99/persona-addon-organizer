@@ -46,7 +46,10 @@ function normalizeLayout(value, addonIds) {
     groupIds.add(id);
     const addonIdsInGroup = uniqueStrings(candidate.addonIds).filter((addonId) => known.has(addonId) && !claimed.has(addonId));
     addonIdsInGroup.forEach((addonId) => claimed.add(addonId));
-    groups.push({ id, name: typeof candidate.name === "string" && candidate.name.trim() ? candidate.name.trim() : "Untitled group", addonIds: addonIdsInGroup, categoryId: categoryIds.has(candidate.categoryId) ? candidate.categoryId : "" });
+    const group = { id, name: typeof candidate.name === "string" && candidate.name.trim() ? candidate.name.trim() : "Untitled group", addonIds: addonIdsInGroup, categoryId: categoryIds.has(candidate.categoryId) ? candidate.categoryId : "" };
+    if (typeof candidate.selectionSet === "string" && candidate.selectionSet.trim()) group.selectionSet = candidate.selectionSet.trim().slice(0, 80);
+    if (candidate.avatar && typeof candidate.avatar.image_id === "string" && candidate.avatar.image_id) group.avatar = { image_id: candidate.avatar.image_id, avatar_crop_image_id: typeof candidate.avatar.avatar_crop_image_id === "string" ? candidate.avatar.avatar_crop_image_id : null };
+    groups.push(group);
   }
   const ungroupedOrder = uniqueStrings(raw.ungroupedOrder).filter((addonId) => known.has(addonId) && !claimed.has(addonId));
   for (const addonId of addonIds) {
@@ -66,7 +69,11 @@ function normalizeLayout(value, addonIds) {
   const validCollapseIds = new Set([...groups.map((group) => group.id), "__ungrouped__"]);
   const collapsedGroupIds = uniqueStrings(raw.collapsedGroupIds).filter((id) => validCollapseIds.has(id));
   const collapsedCategoryIds = uniqueStrings(raw.collapsedCategoryIds).filter(id => categoryIds.has(id) || id === "__uncategorized__");
-  return { categories, groups, ungroupedOrder, tagRules, collapsedGroupIds, collapsedCategoryIds };
+  const variants = {};
+  for (const [id, rule] of Object.entries(raw.variants && typeof raw.variants === "object" ? raw.variants : {})) {
+    if (known.has(id) && rule && typeof rule.family === "string" && rule.family.trim()) variants[id] = { family: rule.family.trim().slice(0, 100), when: typeof rule.when === "string" ? rule.when : "" };
+  }
+  return { categories, groups, ungroupedOrder, tagRules, collapsedGroupIds, collapsedCategoryIds, variants };
 }
 function categorySections(layout) {
   const sections = layout.categories.map(category => ({ ...category, groups: layout.groups.filter(group => group.categoryId === category.id) }));
@@ -101,10 +108,93 @@ function moveItem(items, id, direction) {
   return next;
 }
 
+// Conditional choices are explicit ID-based mappings; labels never guess age.
+function familyKey(value) { return String(value || "").trim().toLocaleLowerCase(); }
+function variantFamilies(layout) {
+  const families = new Map;
+  for (const [id, rule] of Object.entries(layout.variants || {})) {
+    const key = familyKey(rule.family);
+    if (!families.has(key)) families.set(key, { key, name: rule.family, ids: [] });
+    families.get(key).ids.push(id);
+  }
+  return [...families.values()];
+}
+function variantMatches(layout, rule, states) {
+  if (rule.when.startsWith("addon:")) {
+    const id = rule.when.slice(6);
+    return !layout.variants[id] && states[id] === true;
+  }
+  if (rule.when.startsWith("group:")) {
+    const group = layout.groups.find(item => item.id === rule.when.slice(6));
+    return !!group?.addonIds.some(id => !layout.variants[id] && states[id] === true);
+  }
+  return false;
+}
+function matchingVariant(layout, family, states) {
+  const matches = family.ids.filter(id => variantMatches(layout, layout.variants[id], states));
+  const exact = matches.filter(id => layout.variants[id].when.startsWith("addon:"));
+  const eligible = exact.length ? exact : matches;
+  return eligible.length === 1 ? eligible[0] : null;
+}
+function planAddonChoice(layout, addons, current, previousOrder, previousFamilies, action) {
+  const known = new Set(addons.map(addon => addon.id));
+  const avatarFor = id => addons.find(addon => addon.id === id);
+  const hasAvatar = id => !!(avatarFor(id)?.avatar_image_id || avatarFor(id)?.avatar_crop_image_id);
+  const states = Object.fromEntries(addons.map(addon => [addon.id, typeof current?.[addon.id] === "boolean" ? current[addon.id] : addon.enabled === true]));
+  const families = variantFamilies(layout), familyByKey = new Map(families.map(family => [family.key, family]));
+  const chosen = new Set((Array.isArray(previousFamilies) ? previousFamilies : families.filter(family => family.ids.some(id => states[id])).map(family => family.key)).filter(key => familyByKey.has(key)));
+  let order = uniqueStrings(previousOrder).filter(id => known.has(id));
+  const touch = id => { order = [...order.filter(item => item !== id), id]; };
+  if (action.family) {
+    const key = familyKey(action.family), family = familyByKey.get(key);
+    if (!family) throw new Error("This conditional choice no longer exists.");
+    if (chosen.has(key)) chosen.delete(key);
+    else {
+      if (!matchingVariant(layout, family, states)) throw new Error("Choose one matching age or context first. No unique version is configured for the current selection.");
+      chosen.add(key);
+    }
+  } else if (!action.reconcile) {
+    const id = action.addonId;
+    if (!known.has(id)) throw new Error("This add-on no longer exists.");
+    const next = !states[id], group = layout.groups.find(item => item.addonIds.includes(id));
+    if (next && group?.selectionSet) {
+      for (const peer of layout.groups.filter(item => familyKey(item.selectionSet) === familyKey(group.selectionSet))) for (const member of peer.addonIds) states[member] = false;
+    }
+    states[id] = next; touch(id);
+  }
+  // Restore the relative recency of selected families so their native avatars
+  // take precedence over an age-group fallback, even when the version is unchanged.
+  const sorted = families.slice().sort((a, b) => Math.max(-1, ...a.ids.map(id => order.indexOf(id))) - Math.max(-1, ...b.ids.map(id => order.indexOf(id))));
+  if (action.family) sorted.sort((a, b) => Number(a.key === familyKey(action.family)) - Number(b.key === familyKey(action.family)));
+  for (const family of sorted) {
+    const previouslyEnabled = new Set(family.ids.filter(id => states[id]));
+    for (const id of family.ids) states[id] = false;
+    const match = chosen.has(family.key) ? matchingVariant(layout, family, states) : null;
+    if (match) {
+      states[match] = true;
+      const rule = layout.variants[match];
+      const sources = rule.when.startsWith("addon:") ? [rule.when.slice(6)] : layout.groups.find(group => "group:" + group.id === rule.when)?.addonIds || [];
+      const latestContext = Math.max(-1, ...sources.filter(id => states[id]).map(id => order.indexOf(id)));
+      if (!action.reconcile || !previouslyEnabled.has(match) || latestContext > order.indexOf(match)) {
+        // A version without its own image explicitly falls back to its selected
+        // context's avatar, rather than an unrelated older add-on image.
+        if (!hasAvatar(match)) {
+          const fallback = sources.filter(id => states[id] && hasAvatar(id)).sort((a, b) => order.indexOf(a) - order.indexOf(b)).at(-1);
+          if (fallback) touch(fallback);
+        }
+        touch(match);
+      }
+    }
+  }
+  return { states, order, families: [...chosen] };
+}
+
 // src/frontend.ts
 var SETTING_KEY = "personaAddonOrganizer:v1";
 var UNGROUPED_KEY = "__ungrouped__";
 var CSS = `
+  .pao-group-options,.pao-variant-config{font-size:11px;color:var(--lumiverse-text);border:1px solid var(--lumiverse-border);border-radius:7px;padding:6px 8px}.pao-group-options summary,.pao-variant-config summary{cursor:pointer;font-weight:600}.pao-group-options-body,.pao-variant-fields{display:flex;flex-direction:column;gap:7px;padding-top:8px}.pao-option-label{display:flex;flex-direction:column;gap:4px;font-size:11px}.pao-avatar-tools{display:flex;flex-wrap:wrap;gap:5px}.pao-avatar-tools>.pao-select{flex:1 1 130px;max-width:100%}.pao-variant-hidden{display:none!important}.pao-variant-choice{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 12px;border:0;background:transparent;color:var(--lumiverse-text);font:inherit;font-size:12px;text-align:left;cursor:pointer}.pao-variant-choice[aria-pressed="true"]{background:var(--lumiverse-primary-015,var(--lumiverse-fill-subtle));color:var(--lumiverse-primary)}.pao-variant-choice:disabled{opacity:.5;cursor:default}.pao-variant-state{font-size:10px;color:var(--lumiverse-text-dim)}.pao-choice-status{padding:7px 10px;font-size:11px;color:var(--lumiverse-text-dim)}
+
   .pao-editor-tools{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--lumiverse-border);border-radius:10px;background:var(--lumiverse-fill-subtle);color:var(--lumiverse-text)}.pao-editor-title{font-size:12px;font-weight:700}.pao-help,.pao-status,.pao-empty{font-size:10.5px;line-height:1.4;color:var(--lumiverse-text-dim)}.pao-add-group{display:flex;gap:6px}.pao-input,.pao-select{min-width:0;border:1px solid var(--lumiverse-border);border-radius:6px;background:var(--lumiverse-bg);color:var(--lumiverse-text);font:inherit;font-size:11px;padding:6px 8px;outline:none}.pao-input{width:100%}.pao-input:focus,.pao-select:focus{border-color:var(--lumiverse-primary)}.pao-btn{border:1px solid var(--lumiverse-border);border-radius:6px;background:var(--lumiverse-bg-elevated);color:var(--lumiverse-text);font:inherit;font-size:10.5px;padding:5px 8px;cursor:pointer}.pao-btn:hover{border-color:var(--lumiverse-primary)}.pao-btn:disabled{opacity:.35;cursor:default}.pao-btn-primary{border-color:var(--lumiverse-primary);background:var(--lumiverse-primary);color:var(--lumiverse-primary-contrast,#fff)}.pao-btn-danger{color:var(--lumiverse-danger,#d66)}.pao-icon{width:25px;height:25px;padding:0}.pao-collapse{font-size:12px;flex:0 0 25px}.pao-bind-section{display:flex;flex-direction:column;gap:6px;margin-top:4px;padding-top:9px;border-top:1px solid var(--lumiverse-border)}.pao-profile-bind{display:flex;flex-direction:column;gap:6px;margin-top:4px;padding-top:9px;border-top:1px solid var(--lumiverse-border)}.pao-character-bind-row{display:flex;align-items:center;gap:7px;color:var(--lumiverse-text-dim);font-size:11px}.pao-character-bind-button{width:28px;height:28px;padding:0;flex:0 0 28px}.pao-character-select{flex:1}.pao-character-bind-label{max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pao-character-bind-button.pao-bound{border-color:var(--lumiverse-primary);color:var(--lumiverse-primary);background:var(--lumiverse-primary-015)}.pao-character-bind-label.pao-bound{color:var(--lumiverse-primary)}.pao-bind-title{font-size:11px;font-weight:700}.pao-bind-add{display:grid;grid-template-columns:minmax(110px,1fr) minmax(110px,1fr) auto;gap:6px}.pao-bind-rules{display:flex;flex-direction:column;gap:4px}.pao-bind-rule{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto;align-items:center;gap:6px;padding:5px 7px;border:1px solid var(--lumiverse-border);border-radius:7px;background:var(--lumiverse-bg)}.pao-bind-value{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px}.pao-bind-arrow{color:var(--lumiverse-text-dim)}.pao-group-heading{display:flex;align-items:center;gap:6px;padding:7px 9px;border-bottom:1px solid var(--lumiverse-border);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--lumiverse-primary)}.pao-group-heading .pao-input{font-weight:700;text-transform:none}.pao-group-heading-actions{display:flex;gap:3px;margin-left:auto}.pao-card-controls{display:flex;flex-direction:column;gap:6px;padding-top:7px;border-top:1px dashed var(--lumiverse-border)}.pao-card-row{display:grid;grid-template-columns:minmax(110px,1fr) auto;gap:6px;align-items:center}.pao-order{display:flex;gap:3px}.pao-rule-label{font-size:10px;color:var(--lumiverse-text-dim)}.pao-chips{display:flex;flex-wrap:wrap;gap:4px}.pao-chip{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--lumiverse-primary);border-radius:999px;color:var(--lumiverse-primary);font-size:10px;padding:3px 6px}.pao-chip button{border:0;background:none;color:inherit;padding:0;cursor:pointer}.pao-tag-add{display:flex;gap:5px}.pao-tag-add .pao-input{padding:5px 7px}.pao-native-section-hidden,.pao-collapsed-item{display:none!important}.pao-chat-group{width:100%;display:flex;align-items:center;gap:7px;padding:7px 10px 3px;border:0;border-top:1px solid var(--lumiverse-border);background:transparent;font:inherit;font-size:10px;font-weight:700;text-align:left;text-transform:uppercase;letter-spacing:.05em;color:var(--lumiverse-primary);cursor:pointer}.pao-chat-arrow{width:12px;text-align:center}
   .pao-category-manager{display:flex;flex-direction:column;gap:6px;border-bottom:1px solid var(--lumiverse-border);padding-bottom:9px}.pao-category-create{display:flex;gap:6px}.pao-category-row{display:flex;gap:4px;align-items:center}.pao-category-row>.pao-input{flex:1}.pao-group-category{max-width:150px;font-size:10px}.pao-category-filters{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:5px;padding:8px 9px;order:1;background:var(--lumiverse-bg-elevated,var(--lumiverse-bg));border-bottom:1px solid var(--lumiverse-border)}.pao-category-chip{display:inline-flex;align-items:center;gap:4px;max-width:100%;border:1px solid var(--lumiverse-border);border-radius:999px;background:transparent;color:var(--lumiverse-text-dim);font:inherit;font-size:10px;line-height:1.3;padding:4px 8px;cursor:pointer;overflow-wrap:anywhere}.pao-category-chip[aria-pressed="true"]{border-color:var(--lumiverse-primary);background:var(--lumiverse-primary-015,var(--lumiverse-fill-subtle));color:var(--lumiverse-primary)}.pao-chat-category{display:flex;align-items:center;gap:6px;padding:9px 10px 5px;border:0;background:var(--lumiverse-bg-elevated,var(--lumiverse-bg));color:var(--lumiverse-text-dim);font:inherit;font-size:10px;font-weight:700;text-transform:uppercase;text-align:left;cursor:pointer}.pao-category-dot{width:7px;height:7px;border-radius:50%;background:var(--lumiverse-primary);flex:0 0 auto}.pao-category-count{margin-left:auto;font-weight:400}.pao-category-hidden{display:none!important}.pao-chat-group.pao-nested-group{padding-left:20px;font-size:10px}.pao-chat-addon-nested{padding-left:28px!important}
   .pao-group-heading .pao-input{width:auto;min-width:90px;flex:1 1 110px}.pao-group-category{flex:0 1 140px;min-width:110px}.pao-group-heading-actions{flex-wrap:nowrap}.pao-add-group{flex-wrap:wrap}.pao-add-group .pao-input{flex:1;min-width:90px;width:auto}.pao-add-group .pao-btn,.pao-category-create .pao-btn{white-space:nowrap;flex:0 0 auto}
@@ -119,7 +209,7 @@ function make(tag, className, text) {
   return element;
 }
 async function fetchJson(path, init) {
-  const response = await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json", ...init?.body ? { "Content-Type": "application/json" } : {} }, ...init });
+  const response = await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json", ...typeof init?.body === "string" ? { "Content-Type": "application/json" } : {} }, ...init });
   if (!response.ok)
     throw new Error(`Lumiverse returned ${response.status}`);
   return await response.json();
@@ -146,7 +236,7 @@ function personaAddons(persona, globals) {
   const local = Array.isArray(persona.metadata?.addons) ? persona.metadata.addons : [];
   const refs = Array.isArray(persona.metadata?.attached_global_addons) ? persona.metadata.attached_global_addons : [];
   const globalById = new Map(globals.map((addon) => [addon.id, addon]));
-  return [...local.map((addon) => ({ id: addon.id, label: addon.label || "Untitled add-on", enabled: addon.enabled, global: false })), ...refs.map((ref) => ({ id: ref.id, label: globalById.get(ref.id)?.label || "Missing global add-on", enabled: ref.enabled, global: true }))];
+  return [...local.map((addon) => ({ id: addon.id, label: addon.label || "Untitled add-on", enabled: addon.enabled, avatar_image_id: addon.avatar_image_id, avatar_crop_image_id: addon.avatar_crop_image_id, global: false })), ...refs.map((ref) => ({ id: ref.id, label: globalById.get(ref.id)?.label || "Missing global add-on", enabled: ref.enabled, avatar_image_id: ref.avatar_image_id, avatar_crop_image_id: ref.avatar_crop_image_id, global: true }))];
 }
 function currentChatId() {
   const mount = document.querySelector('[data-spindle-mount="chat_composer_above"][data-spindle-scope^="chat:"]');
@@ -165,9 +255,88 @@ function setup(ctx) {
   // Local edits own the layout until their newest queued write succeeds.
   let settingsRevision = 0, settingsDirty = false, refreshRevision = 0;
   const editorControllers = new Map;
+  const expandedEditorOptions = new Set;
   const chatControllers = new Map;
   const profileControllers = new Map;
   const chatCategoryFilters = new Map;
+  const chatSnapshots = new Map;
+  const pendingChatReads = new Set;
+  let choiceChain = Promise.resolve(), choicePending = 0;
+  const notice = message => document.dispatchEvent(new CustomEvent("pao:settings-saved", { detail: message }));
+  const adoptPersona = updated => { personas = personas.map(persona => persona.id === updated.id ? updated : persona); };
+  const avatarEndpoint = (personaId, addonId) => `/api/v1/personas/${encodeURIComponent(personaId)}/addons/${encodeURIComponent(addonId)}/avatar`;
+  const bindGroupAvatar = async (personaId, groupId, avatar, file) => {
+    await saveChain;
+    adoptPersona(await fetchJson(`/api/v1/personas/${encodeURIComponent(personaId)}`));
+    const group = layoutFor(personaId).groups.find(item => item.id === groupId);
+    if (!group?.addonIds.length) throw new Error("Add an add-on to this group first.");
+    let copied = 0;
+    try {
+      if (file) {
+        const form = new FormData(); form.append("avatar", file);
+        const updated = await fetchJson(avatarEndpoint(personaId, group.addonIds[0]), { method: "POST", body: form });
+        adoptPersona(updated); copied++;
+        const first = personaAddons(updated, globals).find(item => item.id === group.addonIds[0]);
+        if (!first?.avatar_image_id) throw new Error("The server did not return an avatar image.");
+        avatar = { image_id: first.avatar_image_id, avatar_crop_image_id: first.avatar_crop_image_id || null };
+      }
+      for (const id of group.addonIds.slice(file ? 1 : 0)) {
+        adoptPersona(await fetchJson(avatarEndpoint(personaId, id), { method: "PUT", body: JSON.stringify(avatar) })); copied++;
+      }
+      mutateLayout(personaId, draft => { const target = draft.groups.find(item => item.id === groupId); if (target) target.avatar = avatar; }, "Group avatar applied");
+      await saveChain; queueScan(); return avatar;
+    } catch (error) { throw new Error(`${copied ? "Some add-ons were updated; retry to finish. " : ""}${error.message}`); }
+  };
+  const clearGroupAvatar = async (personaId, groupId) => {
+    adoptPersona(await fetchJson(`/api/v1/personas/${encodeURIComponent(personaId)}`));
+    const group = layoutFor(personaId).groups.find(item => item.id === groupId);
+    if (!group?.avatar) return;
+    for (const addon of addonsFor(personaId).filter(item => group.addonIds.includes(item.id) && item.avatar_image_id === group.avatar.image_id && (item.avatar_crop_image_id || null) === group.avatar.avatar_crop_image_id)) {
+      adoptPersona(await fetchJson(avatarEndpoint(personaId, addon.id), { method: "DELETE" }));
+    }
+    mutateLayout(personaId, draft => { const target = draft.groups.find(item => item.id === groupId); if (target) delete target.avatar; }, "Group avatar cleared");
+    await saveChain; queueScan();
+  };
+  const effectiveChatStates = (personaId, views) => {
+    const chat = chatSnapshots.get(currentChatId()), binding = characterPersonaBindings[chat?.character_id];
+    const boundStates = binding?.personaId === personaId ? binding.addonStates || {} : {};
+    return Object.fromEntries(views.map(addon => [addon.id, chat?.metadata?.persona_addon_states?.[personaId]?.[addon.id] ?? boundStates[addon.id] ?? addon.enabled === true]));
+  };
+  const loadChatSnapshot = () => {
+    const id = currentChatId();
+    if (!id || pendingChatReads.has(id) || chatSnapshots.has(id)) return;
+    pendingChatReads.add(id);
+    fetchJson(`/api/v1/chats/${encodeURIComponent(id)}?messages=false`).then(chat => { if (!destroyed) { chatSnapshots.set(id, chat); queueScan(); } }).catch(() => {}).finally(() => pendingChatReads.delete(id));
+  };
+  const commitChoicePlan = async (context, plan) => {
+    const metadata = context.chat.metadata || {}, personaId = context.persona.id, chatId = context.chat.id;
+    if (destroyed || currentChatId() !== chatId) throw new Error("The active chat changed. Choose the add-on again.");
+    const partial = {
+      persona_addon_states: { ...metadata.persona_addon_states, [personaId]: { ...metadata.persona_addon_states?.[personaId], ...plan.states } },
+      persona_addon_toggle_order: { ...metadata.persona_addon_toggle_order, [personaId]: plan.order },
+      persona_addon_avatar_versions: { ...metadata.persona_addon_avatar_versions, [personaId]: ctx.uuid.v4() },
+      pao_variant_choices: { ...metadata.pao_variant_choices, [personaId]: plan.families }
+    };
+    // One server merge changes all versions and avatar precedence together.
+    const updated = await fetchJson(`/api/v1/chats/${encodeURIComponent(chatId)}/metadata`, { method: "PATCH", body: JSON.stringify(partial) });
+    if (!destroyed) { chatSnapshots.set(chatId, updated); queueScan(); }
+    return updated;
+  };
+  const chooseAddon = (personaId, action) => {
+    const chatId = currentChatId();
+    if (!chatId) return Promise.reject(new Error("Open a chat to use conditional add-ons."));
+    choicePending++;
+    const task = choiceChain.then(async () => {
+      if (destroyed || currentChatId() !== chatId) throw new Error("The active chat changed. Choose the add-on again.");
+      const context = await resolveChatContext();
+      if (!context || context.chat.id !== chatId || context.persona.id !== personaId || currentChatId() !== chatId) throw new Error("The active persona or chat changed. Choose the add-on again.");
+      const metadata = context.chat.metadata || {}, layout = layoutFor(personaId);
+      const plan = planAddonChoice(layout, context.addons, metadata.persona_addon_states?.[personaId], metadata.persona_addon_toggle_order?.[personaId], metadata.pao_variant_choices?.[personaId], action);
+      return await commitChoicePlan(context, plan);
+    });
+    choiceChain = task.catch(() => {});
+    return task.finally(() => { choicePending--; });
+  };
   const addonsFor = (personaId) => {
     const persona = personas.find((item) => item.id === personaId);
     return persona ? personaAddons(persona, globals) : [];
@@ -195,6 +364,68 @@ function setup(ctx) {
     mutator(layout);
     settings.personas[personaId] = normalizeLayout(layout, addonsFor(personaId).map((addon) => addon.id));
     saveSettings(message);
+  };
+  const renderGroupOptions = (body, personaId, group, order, controller, wrappers) => {
+    const host = ctx.dom.inject(body, '<details class="pao-group-options"><summary>Group options &amp; avatar</summary><div class="pao-group-options-body"></div></details>', "beforeend");
+    host.style.order = String(order); wrappers.push(host);
+    host.classList.toggle("pao-collapsed-item", layoutFor(personaId).collapsedGroupIds.includes(group.id));
+    const details = host.querySelector("details") || host;
+    details.dataset.paoOptionKey = personaId + ":group:" + group.id;
+    details.open = expandedEditorOptions.has(details.dataset.paoOptionKey);
+    const content = host.querySelector(".pao-group-options-body");
+    const label = make("label", "pao-option-label", "Exclusive selection set"), input = make("input", "pao-input pao-selection-set");
+    input.value = group.selectionSet || ""; input.maxLength = 80; input.placeholder = "e.g. Age";
+    input.setAttribute("aria-label", "Exclusive selection set for " + group.name);
+    label.append(input); content.append(label, make("div", "pao-help", "Give Adult, Teen and Child the same set name (Age). Choosing an add-on in one group then turns off the other ages in that set."));
+    input.addEventListener("change", () => { mutateLayout(personaId, draft => { const target = draft.groups.find(item => item.id === group.id); if (target) { if (input.value.trim()) target.selectionSet = input.value.trim(); else delete target.selectionSet; } }, "Selection set saved"); });
+    const row = make("div", "pao-avatar-tools"), upload = make("button", "pao-btn", "Upload group avatar"), file = make("input"), source = make("select", "pao-select"), use = make("button", "pao-btn", "Use avatar"), clear = make("button", "pao-btn", "Clear group avatar"), status = make("div", "pao-status", group.avatar ? "Group avatar assigned" : "No group avatar assigned");
+    file.type = "file"; file.accept = "image/*"; file.hidden = true;
+    file.setAttribute("aria-label", "Upload avatar for " + group.name);
+    source.setAttribute("aria-label", "Existing avatar for " + group.name);
+    const empty = make("option", "", "Or use an add-on's avatar…"); empty.value = ""; source.append(empty);
+    for (const addon of addonsFor(personaId).filter(item => item.avatar_image_id)) { const option = make("option", "", addon.label); option.value = addon.id; source.append(option); }
+    for (const button of [upload, use, clear]) button.type = "button";
+    upload.disabled = use.disabled = !group.addonIds.length; clear.disabled = !group.avatar;
+    upload.addEventListener("click", () => file.click());
+    const run = async operation => {
+      for (const control of [upload, use, clear, source]) control.disabled = true;
+      status.textContent = "Applying group avatar…";
+      try { await operation(); controller.render(); }
+      catch (error) { status.textContent = error.message; upload.disabled = use.disabled = !group.addonIds.length; source.disabled = false; clear.disabled = !group.avatar; }
+    };
+    file.addEventListener("change", () => { const selected = file.files?.[0]; file.value = ""; if (selected) void run(() => bindGroupAvatar(personaId, group.id, null, selected)); });
+    use.addEventListener("click", () => {
+      const addon = addonsFor(personaId).find(item => item.id === source.value);
+      if (!addon?.avatar_image_id) { status.textContent = "Choose an add-on with an assigned avatar first."; return; }
+      void run(() => bindGroupAvatar(personaId, group.id, { image_id: addon.avatar_image_id, avatar_crop_image_id: addon.avatar_crop_image_id || null }));
+    });
+    clear.addEventListener("click", () => { void run(() => clearGroupAvatar(personaId, group.id)); });
+    row.append(upload, source, use, clear, file); content.append(row, status, make("div", "pao-help", "Apply one image to every add-on in this group. You can assign an individual version a different avatar afterwards using its native avatar control."));
+  };
+  const renderVariantOptions = (host, personaId, addonId, controller) => {
+    const layout = layoutFor(personaId), rule = layout.variants[addonId];
+    const details = make("details", "pao-variant-config"), summary = make("summary", "", rule ? "Conditional version: " + rule.family : "Conditional version (optional)");
+    const fields = make("div", "pao-variant-fields"), family = make("input", "pao-input"), condition = make("select", "pao-select"), status = make("div", "pao-status");
+    details.dataset.paoOptionKey = personaId + ":addon:" + addonId;
+    details.open = expandedEditorOptions.has(details.dataset.paoOptionKey);
+    family.value = rule?.family || ""; family.maxLength = 100; family.placeholder = "Shared choice name, e.g. Cat demihuman"; family.setAttribute("aria-label", "Shared choice name");
+    condition.setAttribute("aria-label", "Available when");
+    const empty = make("option", "", "Available when…"); empty.value = ""; condition.append(empty);
+    for (const group of layout.groups.filter(item => !item.addonIds.includes(addonId))) { const option = make("option", "", "Group: " + group.name); option.value = "group:" + group.id; condition.append(option); }
+    for (const addon of addonsFor(personaId).filter(item => item.id !== addonId && !layout.variants[item.id])) { const option = make("option", "", "Add-on: " + addon.label); option.value = "addon:" + addon.id; condition.append(option); }
+    if (rule?.when && ![...condition.querySelectorAll("option")].some(option => option.value === rule.when)) { const missing = make("option", "", "Missing context — choose another"); missing.value = rule.when; condition.append(missing); }
+    condition.value = rule?.when || "";
+    const save = () => {
+      const name = family.value.trim(), when = condition.value;
+      const duplicate = Object.entries(layoutFor(personaId).variants).some(([id, item]) => id !== addonId && familyKey(item.family) === familyKey(name) && item.when === when);
+      if (name && when && duplicate) { status.textContent = "That choice already has a version for this context."; return; }
+      mutateLayout(personaId, draft => { if (name) draft.variants[addonId] = { family: name, when }; else delete draft.variants[addonId]; }, name && !when ? "Choose a context to finish this conditional version" : "Conditional version saved");
+      summary.textContent = name ? "Conditional version: " + name : "Conditional version (optional)";
+      status.textContent = name && !when ? "Choose the age/context for this version." : "Saved";
+    };
+    family.addEventListener("change", save); condition.addEventListener("change", save);
+    fields.append(family, condition, make("div", "pao-help", "Use the same choice name for child, teen and adult versions. Choose the age group (or exact age add-on) each version requires. The chat picker shows one choice and selects the matching version. Its own avatar wins; otherwise the active age avatar remains."), status);
+    details.append(summary, fields); (host.querySelector(".pao-card-controls") || host).append(details);
   };
   const findPersonaForEditor = (body, localInputs) => {
     const labels = localInputs.map((input) => input.value.trim()), dialogText = body.closest('[role="dialog"]')?.textContent || "";
@@ -235,6 +466,9 @@ function setup(ctx) {
       if (rendering || !body.isConnected)
         return;
       rendering = true;
+      for (const wrapper of wrappers) for (const details of wrapper.querySelectorAll("details[data-pao-option-key]")) {
+        if (details.open) expandedEditorOptions.add(details.dataset.paoOptionKey); else expandedEditorOptions.delete(details.dataset.paoOptionKey);
+      }
       for (const wrapper of wrappers.splice(0)) {
         try {
           ctx.dom.uninject(wrapper);
@@ -445,6 +679,7 @@ function setup(ctx) {
             controller.render();
           });
         });
+        if (section.id) renderGroupOptions(body, persona.id, layout.groups.find(group => group.id === section.id), -1499 + sectionIndex * 100, controller, wrappers);
         section.ids.forEach((id, addonIndex) => {
           const pair = byId.get(id);
           if (!pair)
@@ -453,6 +688,7 @@ function setup(ctx) {
           pair.card.classList.toggle("pao-collapsed-item", collapsed);
           const controls = ctx.dom.inject(pair.card, '<div class="pao-card-controls"><div class="pao-card-row"><select class="pao-select pao-group-select" aria-label="Add-on group"></select><span class="pao-order"><button class="pao-btn pao-icon pao-up" type="button">↑</button><button class="pao-btn pao-icon pao-down" type="button">↓</button></span></div><div class="pao-rule-label">Activate for any of these character tags:</div><div class="pao-chips"></div><div class="pao-tag-add"><input class="pao-input" list="pao-character-tags" placeholder="Add another trigger tag"><button class="pao-btn" type="button">Add</button></div></div>', "beforeend");
           wrappers.push(controls);
+          renderVariantOptions(controls, persona.id, id, controller);
           const select = controls.querySelector(".pao-group-select"), none = make("option", "", "Ungrouped");
           none.value = "";
           select.append(none);
@@ -473,6 +709,10 @@ function setup(ctx) {
               else
                 draft.ungroupedOrder.push(id);
             }, "Add-on moved");
+            const group = layoutFor(persona.id).groups.find(item => item.id === select.value), addon = addonsFor(persona.id).find(item => item.id === id);
+            if (group?.avatar && !addon?.avatar_image_id) {
+              void fetchJson(avatarEndpoint(persona.id, id), { method: "PUT", body: JSON.stringify(group.avatar) }).then(updated => { adoptPersona(updated); notice("Group avatar inherited"); }).catch(error => notice("Add-on moved, but avatar could not be inherited: " + error.message));
+            }
             controller.render();
           });
           const itemUp = controls.querySelector(".pao-up"), itemDown = controls.querySelector(".pao-down");
@@ -692,17 +932,20 @@ function setup(ctx) {
     const buttons = [...popover.querySelectorAll(':scope > button[class*="_popRowBtn_"]')], labels = buttons.map(addonLabelFromChatButton).filter(Boolean);
     if (!labels.length)
       return;
+    const activeChat = chatSnapshots.get(currentChatId()), binding = characterPersonaBindings[activeChat?.character_id];
+    const preferredPersonaId = activeChat?.metadata?.active_persona_id || (typeof binding === "string" ? binding : binding?.personaId) || activePersonaId;
     const scored = personas.map((persona) => {
       const views = personaAddons(persona, globals), names = new Set(views.map((addon) => addon.label)), matches = labels.filter((label) => names.has(label)).length;
-      return { persona, views, matches, score: matches * 100 + (persona.id === activePersonaId ? 1 : 0) };
+      return { persona, views, matches, score: matches * 100 + (persona.id === preferredPersonaId ? 1 : 0) };
     }).sort((a, b) => b.score - a.score)[0];
     if (!scored || scored.matches === 0)
       return;
+    loadChatSnapshot();
     const layout = normalizeLayout(settings.personas[scored.persona.id], scored.views.map((addon) => addon.id)), labelQueues = new Map;
     for (const addon of scored.views)
       labelQueues.set(addon.label, [...labelQueues.get(addon.label) ?? [], addon]);
     const pairs = buttons.map((button) => ({ button, addon: labelQueues.get(addonLabelFromChatButton(button))?.shift() })).filter((pair) => !!pair.addon);
-    const signature = `${scored.persona.id}|${pairs.map((pair) => pair.addon.id).join("|")}|${JSON.stringify(layout.groups)}|${JSON.stringify(layout.categories)}|${layout.collapsedCategoryIds.join(",")}|${layout.ungroupedOrder.join(",")}|${layout.collapsedGroupIds.join(",")}`, existing = chatControllers.get(popover);
+    const signature = `${scored.persona.id}|${pairs.map((pair) => pair.addon.id).join("|")}|${JSON.stringify(layout.groups)}|${JSON.stringify(layout.categories)}|${layout.collapsedCategoryIds.join(",")}|${layout.ungroupedOrder.join(",")}|${layout.collapsedGroupIds.join(",")}|${JSON.stringify(layout.variants)}|${JSON.stringify(chatSnapshots.get(currentChatId())?.metadata?.persona_addon_states?.[scored.persona.id])}|${JSON.stringify(chatSnapshots.get(currentChatId())?.metadata?.pao_variant_choices?.[scored.persona.id])}`, existing = chatControllers.get(popover);
     if (existing) {
       if (existing.signature !== signature) {
         existing.destroy();
@@ -711,6 +954,23 @@ function setup(ctx) {
         return;
     }
     const wrappers = [];
+    let choiceBusy = false, choiceStatus = "";
+    const runChoice = action => {
+      if (choiceBusy) return;
+      choiceBusy = true; choiceStatus = "Saving choice…"; controller.render();
+      chooseAddon(scored.persona.id, action).then(() => { choiceStatus = ""; }).catch(error => { choiceStatus = error.message; }).finally(() => { choiceBusy = false; if (popover.isConnected) controller.render(); });
+    };
+    const interceptChoice = event => {
+      const pair = pairs.find(item => item.button === event.target || item.button.contains(event.target));
+      if (!pair) return;
+      const current = layoutFor(scored.persona.id), group = current.groups.find(item => item.addonIds.includes(pair.addon.id));
+      const conditionalSource = Object.values(current.variants).some(rule => rule.when === "addon:" + pair.addon.id || (group && rule.when === "group:" + group.id));
+      if (!group?.selectionSet && !conditionalSource && !current.variants[pair.addon.id]) return;
+      event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation();
+      const rule = current.variants[pair.addon.id];
+      runChoice(rule ? { family: rule.family } : { addonId: pair.addon.id });
+    };
+    popover.addEventListener("click", interceptChoice, true);
     const controller = { signature, wrappers, render() {
       for (const wrapper of wrappers.splice(0)) {
         try {
@@ -723,12 +983,32 @@ function setup(ctx) {
       for (const { button } of pairs)
         button.classList.remove("pao-collapsed-item");
       popover.querySelectorAll(':scope > [class*="_popDivider_"],:scope > [class*="_quickSetName_"]').forEach((element) => element.classList.add("pao-native-section-hidden"));
+      const states = effectiveChatStates(scored.persona.id, scored.views);
+      const desired = chatSnapshots.get(currentChatId())?.metadata?.pao_variant_choices?.[scored.persona.id];
+      for (const family of variantFamilies(currentLayout)) {
+        const native = family.ids.filter(id => byId.has(id));
+        if (!native.length) continue;
+        const match = matchingVariant(currentLayout, family, states);
+        const active = Array.isArray(desired) ? desired.includes(family.key) : family.ids.some(id => states[id]);
+        const row = ctx.dom.inject(popover, '<button class="pao-variant-choice" type="button"><span class="pao-variant-label"></span><span class="pao-variant-state"></span></button>', "beforeend"); wrappers.push(row);
+        const button = row.querySelector("button") || row;
+        button.querySelector(".pao-variant-label").textContent = family.name;
+        button.querySelector(".pao-variant-state").textContent = !match ? active ? "Waiting for age" : "Choose age first" : active ? "On" : "Off";
+        button.setAttribute("aria-pressed", String(active && !!match));
+        button.disabled = choiceBusy || (!match && !active);
+        button.title = match ? "Uses " + (scored.views.find(addon => addon.id === match)?.label || family.name) : "Choose one matching age or context first";
+        button.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); runChoice({ family: family.key }); });
+        for (const id of family.ids) { byId.get(id)?.classList.add("pao-variant-hidden"); byId.delete(id); }
+        byId.set(native[0], row);
+      }
+      if (choiceStatus) { const status = ctx.dom.inject(popover, '<div class="pao-choice-status" role="status"></div>', "beforeend"); (status.querySelector(".pao-choice-status") || status).textContent = choiceStatus; status.style.order = "2"; wrappers.push(status); }
       const categories = categorySections(currentLayout);
       let selected = chatCategoryFilters.get(scored.persona.id) || "";
       if (selected && !categories.some(category => category.id === selected)) selected = "";
       chatCategoryFilters.set(scored.persona.id, selected);
       const countFor = category => category.groups.reduce((count, group) => count + group.addonIds.filter(id => byId.has(id)).length, 0);
-      for (const { button } of pairs) {
+      for (const { button, addon } of pairs) {
+        button.classList.toggle("pao-variant-hidden", !!currentLayout.variants[addon.id]);
         button.classList.add("pao-category-hidden");
         button.classList.toggle("pao-chat-addon-nested", currentLayout.categories.length > 0);
       }
@@ -739,7 +1019,7 @@ function setup(ctx) {
         filtersHost.style.position = "sticky"; filtersHost.style.top = "0"; filtersHost.style.zIndex = "2";
         wrappers.push(filtersHost);
         for (const category of [{ id: "", name: "All" }, ...categories]) {
-          const count = category.id ? countFor(category) : pairs.length;
+          const count = category.id ? countFor(category) : byId.size;
           if (category.id === "__uncategorized__" && !count) continue;
           const chip = make("button", "pao-category-chip", category.name + " (" + count + ")");
           chip.type = "button"; chip.setAttribute("aria-pressed", String(selected === category.id));
@@ -788,6 +1068,7 @@ function setup(ctx) {
         }
       }
     }, destroy() {
+      popover.removeEventListener("click", interceptChoice, true);
       for (const wrapper of wrappers.splice(0)) {
         try {
           ctx.dom.uninject(wrapper);
@@ -797,7 +1078,7 @@ function setup(ctx) {
       }
       for (const { button } of pairs) {
         button.style.removeProperty("order");
-        button.classList.remove("pao-collapsed-item", "pao-category-hidden", "pao-chat-addon-nested");
+        button.classList.remove("pao-collapsed-item", "pao-category-hidden", "pao-chat-addon-nested", "pao-variant-hidden");
       }
       popover.querySelectorAll(".pao-native-section-hidden").forEach((element) => element.classList.remove("pao-native-section-hidden"));
     } };
@@ -861,6 +1142,10 @@ function setup(ctx) {
     const chat = await fetchJson(`/api/v1/chats/${chatId}?messages=false`);
     let personaId = typeof chat.metadata?.active_persona_id === "string" ? chat.metadata.active_persona_id : "";
     if (!personaId) {
+      const binding = characterPersonaBindings[chat.character_id];
+      personaId = typeof binding === "string" ? binding : binding?.personaId || "";
+    }
+    if (!personaId) {
       try {
         personaId = String((await fetchJson("/api/v1/settings/activePersonaId")).value || "");
       } catch {
@@ -871,29 +1156,41 @@ function setup(ctx) {
     if (!persona)
       persona = await fetchJson(`/api/v1/personas/${personaId}`);
     const character = chat.character_id ? await fetchJson(`/api/v1/characters/${chat.character_id}`).catch(() => null) : null;
-    return { chat, persona, character, addons: personaAddons(persona, globals) };
+    const binding = characterPersonaBindings[chat.character_id];
+    const boundStates = binding?.personaId === persona.id ? binding.addonStates || {} : {};
+    return { chat, persona, character, addons: personaAddons(persona, globals).map(addon => ({ ...addon, enabled: boundStates[addon.id] ?? addon.enabled })) };
   }
   async function applyTagAutomation() {
-    if (automationBusy || destroyed)
-      return;
+    if (automationBusy || destroyed || choicePending) return;
     automationBusy = true;
     try {
       const context = await resolveChatContext();
-      if (!context?.character)
-        return;
-      const states = resolveTagRuleStates(normalizeLayout(settings.personas[context.persona.id], context.addons.map((addon) => addon.id)), context.character.tags || []);
-      if (!Object.keys(states).length)
-        return;
-      const signature = `${context.chat.id}|${context.persona.id}|${JSON.stringify(context.character.tags)}|${JSON.stringify(states)}`;
-      if (signature === lastAutomationSignature)
-        return;
-      let chat = context.chat;
-      for (const [addonId, enabled] of Object.entries(states)) {
-        if (chat.metadata?.persona_addon_states?.[context.persona.id]?.[addonId] === enabled)
-          continue;
-        chat = await fetchJson(`/api/v1/chats/${chat.id}/persona-addons/${context.persona.id}/${addonId}`, { method: "PUT", body: JSON.stringify({ enabled }) });
+      if (!context || destroyed || currentChatId() !== context.chat.id || choicePending) return;
+      const { chat, persona, addons } = context, metadata = chat.metadata || {};
+      const layout = normalizeLayout(settings.personas[persona.id], addons.map(addon => addon.id));
+      chatSnapshots.set(chat.id, chat); queueScan();
+      const tagged = context.character ? resolveTagRuleStates(layout, context.character.tags || []) : {};
+      if (!Object.keys(tagged).length && !Object.keys(layout.variants).length) return;
+      const effective = Object.fromEntries(addons.map(addon => [addon.id, metadata.persona_addon_states?.[persona.id]?.[addon.id] ?? addon.enabled === true]));
+      const next = { ...effective }, families = variantFamilies(layout);
+      let order = uniqueStrings(metadata.persona_addon_toggle_order?.[persona.id]);
+      const wanted = new Set((metadata.pao_variant_choices?.[persona.id] || families.filter(family => family.ids.some(id => effective[id])).map(family => family.key)));
+      for (const [id, enabled] of Object.entries(tagged)) {
+        if (layout.variants[id]) continue;
+        next[id] = enabled;
+        if (effective[id] !== enabled) order = [...order.filter(item => item !== id), id];
       }
-      lastAutomationSignature = signature;
+      for (const family of families) {
+        const ruled = family.ids.filter(id => id in tagged);
+        if (ruled.length) { if (ruled.some(id => tagged[id])) wanted.add(family.key); else wanted.delete(family.key); }
+      }
+      const plan = planAddonChoice(layout, addons, next, order, [...wanted], { reconcile: true });
+      const changed = Object.keys(plan.states).some(id => plan.states[id] !== effective[id]);
+      if (!changed && JSON.stringify(plan.order) === JSON.stringify(metadata.persona_addon_toggle_order?.[persona.id] || []) && JSON.stringify(plan.families) === JSON.stringify(metadata.pao_variant_choices?.[persona.id] || [])) return;
+      if (choicePending || destroyed || currentChatId() !== chat.id) return;
+      await commitChoicePlan(context, plan);
+    } catch (error) {
+      notice("Could not apply add-on rules: " + error.message);
     } finally {
       automationBusy = false;
     }
@@ -932,6 +1229,7 @@ function setup(ctx) {
   for (const event of ["CHAT_SWITCHED", "CHARACTER_EDITED", "PERSONA_CHANGED", "SETTINGS_UPDATED"])
     disposers.push(ctx.events.on(event, () => {
       lastAutomationSignature = "";
+      chatSnapshots.clear();
       if (event === "PERSONA_CHANGED" || event === "CHAT_SWITCHED" || event === "SETTINGS_UPDATED")
         refreshData();
       else

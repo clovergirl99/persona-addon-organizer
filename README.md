@@ -16,6 +16,38 @@ The checked-in frontend.js includes the current extension and persistence fixes.
 
 # Persona Add-on Organizer
 
+## 2.5.0 — Group avatars and conditional choices
+
+Choose an age once, then choose **Cat demihuman**: the picker activates only its matching child, teen, or adult version. If that version has its own native add-on avatar, that image wins. Otherwise the enabled age add-on's avatar stays in effect.
+
+### Set up the age groups
+
+1. In the Persona Add-Ons editor, put your specific ages in the **Adult**, **Teen**, and **Child** groups.
+2. Open **Group options & avatar** beneath each group heading. Give all three groups the same **Exclusive selection set** name, such as `Age`. Choosing an age now turns off the other ages in that set. Ordinary groups are unchanged unless you assign a set name.
+3. Use **Upload group avatar** to assign one image to every add-on in a group, or select an existing add-on's avatar and choose **Use avatar**. Groups need at least one add-on for this operation. You can still give individual add-ons custom images afterwards using Lumiverse's native avatar controls.
+
+### Link the age-specific versions
+
+Keep your three Cat versions in a separate group, such as **Demihuman**. Under each add-on, open **Conditional version (optional)**:
+
+| Actual add-on | Shared choice name | Available when |
+| --- | --- | --- |
+| Adult cat | Cat demihuman | Group: Adult |
+| Teen cat | Cat demihuman | Group: Teen |
+| Child cat | Cat demihuman | Group: Child |
+
+All versions use the same shared choice name. The toolbar picker shows one **Cat demihuman** choice and selects the correct version by ID. A condition can target a whole group or an exact add-on if you keep ages together in one group. Add any age-specific Cat images with each version's native avatar control; leave an image unset to fall back to the selected age avatar.
+
+### In the chat picker
+
+- Select **Adult → your specific age**, then **Cat demihuman**. Only the adult Cat content is enabled, alongside the selected age and other unrelated add-ons.
+- Changing the age switches an already-selected Cat choice to the matching version automatically, including its avatar.
+- If no matching version exists, the incompatible version turns off and the choice waits for a supported age. It never substitutes another age's version.
+- Turning the shared choice off keeps it off when you change ages.
+- Selections are stored per chat and persona; the persona's default enabled states and other chats are preserved. Avatar assignments belong to the persona's add-ons, as they do in Lumiverse's native avatar editor.
+- A newly moved add-on inherits its group's image if it has no image of its own. **Clear group avatar** removes matching group images while retaining later individual overrides.
+- Existing categories, groups, tag bindings, and saved IDs are retained. Update from GitHub and reload; do not uninstall or reset settings. Group images use Lumiverse's native add-on avatar support.
+
 ## 2.4.1
 
 - Uses Lumiverse's `ctx.uuid.v4()` for new group and category IDs, fixing the blocked-capability error after the Lumiverse update and supporting HTTP/LAN access.
