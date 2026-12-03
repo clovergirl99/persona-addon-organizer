@@ -1,9 +1,9 @@
 {
-  "version": "2.5.0",
+  "version": "2.6.0",
   "name": "Persona Add-on Organizer",
   "identifier": "persona_addon_organizer",
   "author": "Lumiverse community extension",
-  "description": "Groups, categories, group avatars, and age-dependent choices in Lumiverse's persona add-on editor and chat picker.",
+  "description": "Groups, categories, group avatars, age-dependent choices, and nested image sub-versions in Lumiverse's persona add-on editor and chat picker.",
   "permissions": [],
   "entry_frontend": "frontend.js",
   "minimum_lumiverse_version": "0.1.0",

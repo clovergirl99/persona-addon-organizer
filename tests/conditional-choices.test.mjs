@@ -118,11 +118,12 @@ async function harness({ catAvatar = true, bound = false } = {}) {
       return response([]);
     }
   };
-  const code = source.replace('  const observer = new MutationObserver(queueScan);', '  globalThis.api = {refreshData,mountEditor,mountChatPopover,chooseAddon,bindGroupAvatar,clearGroupAvatar,applyTagAutomation,layoutFor,mutateLayout,saved:()=>saveChain}; return;\n  const observer = new MutationObserver(queueScan);').replace(/export\s*\{\s*setup\s*\};?\s*$/, '');
+  const code = source.replace('  const observer = new MutationObserver(queueScan);', '  globalThis.api = {refreshData,mountEditor,mountChatPopover,chooseAddon,bindGroupAvatar,clearGroupAvatar,applyTagAutomation,waitForNativeDraft,layoutFor,mutateLayout,saved:()=>saveChain}; return;\n  const observer = new MutationObserver(queueScan);').replace(/export\s*\{\s*setup\s*\};?\s*$/, '');
   runInNewContext(code + '\nsetup(ctx);', context); await context.api.refreshData(); await new Promise(resolve => setImmediate(resolve));
   const avatar = () => { const rows = [...persona.metadata.addons, ...persona.metadata.attached_global_addons], m = chats['chat-1'].metadata; for (const id of [...m.persona_addon_toggle_order.p].reverse()) { const row = rows.find(a => a.id === id); if (row?.avatar_image_id && m.persona_addon_states.p[id]) return row.avatar_image_id; } return null; };
   return { api: context.api, document, window, editor, popover, writes, avatars, chats, avatar, persona: () => structuredClone(persona), settings: () => structuredClone(settings),
-    setAvatar(id, image) { persona.metadata.addons.find(a => a.id === id).avatar_image_id = image; }, fail() { failPatch = true; },
+    setAvatar(id, image) { persona.metadata.addons.find(a => a.id === id).avatar_image_id = image; },
+    setDefaultEnabled(id, enabled) { [...persona.metadata.addons, ...persona.metadata.attached_global_addons].find(a => a.id === id).enabled = enabled; }, fail() { failPatch = true; },
     hold() { nextRead = true; }, held: () => !!heldRead, release() { heldRead?.(); }, switchChat(id) { document.querySelector('[data-spindle-mount]').dataset.spindleScope = 'chat:' + id + ':composer'; } };
 }
 
@@ -206,4 +207,22 @@ test('rebuilding the picker restores one family row and clears obsolete hidden n
   h.api.mountChatPopover(h.popover);
   assert.equal(h.popover.querySelectorAll('.pao-variant-choice').length, 0);
   assert.equal(h.popover.querySelectorAll('.pao-variant-hidden').length, 0);
+});
+
+
+test('native draft checks recognize an enabled attached global add-on before image operations', async () => {
+  const h = await harness(); h.setDefaultEnabled('catTeen', true); h.api.mountEditor(h.editor);
+  const card = h.editor.querySelector('[data-pao-addon-id="catTeen"]');
+  const toggle = h.document.createElement('button'); toggle.className = '_addonToggle_test _addonToggleActiveGlobal_test'; card.append(toggle);
+  const saved = await h.api.waitForNativeDraft('p');
+  assert.equal(saved.metadata.attached_global_addons[0].enabled, true);
+});
+
+
+test('a newly selected independent family takes avatar precedence over an earlier family', () => {
+  const l = layout(); l.variants.shy = { family: 'Style', when: 'group:adult' };
+  const rows = addons().map(a => ({ ...a, avatar_image_id: a.id + '-image' }));
+  const result = model.planAddonChoice(l, rows, { adult25: true, shy: true }, ['adult25', 'shy'], ['style'], { family: 'Cat demihuman' });
+  assert.equal(result.states.shy, true); assert.equal(result.states.catAdult, true);
+  assert.equal(result.order.at(-1), 'catAdult');
 });

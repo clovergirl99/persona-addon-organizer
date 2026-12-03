@@ -10,11 +10,42 @@ https://github.com/clovergirl99/persona-addon-organizer
 
 Install and enable the extension. Grant its requested permissions if prompted.
 
-The checked-in frontend.js includes the current extension and persistence fixes. spindle.json points to it directly, so no build step is needed. The original 2.3.1 ZIP is retained as an archive. Use the GitHub installer or the latest versioned ZIP for the fixed version. Run npm ci and npm test to run the category UI and persistence regression tests.
+The checked-in frontend.js includes the current extension and persistence fixes. spindle.json points to it directly, so no build step is needed. The original 2.3.1 ZIP is retained as an archive. Use the GitHub installer for the current version. Run npm ci and npm test to run the category UI and persistence regression tests.
 
 ---
 
 # Persona Add-on Organizer
+
+## 2.6.0 — Nested image sub-versions
+
+Build separate avatar trees under each age's existing add-ons. Every version has **Add sub-version**, so you can keep adding levels; there is no fixed depth limit. Names and extra choices are yours: Bunny, Cat, Victorian, Maid, or any other add-on.
+
+For example:
+
+```text
+Adults / Avatars / Adult Victorian   (adult Victorian base image)
+  + Bunny                           (adult Victorian bunny image)
+    + Maid                          (adult Victorian bunny maid image)
+      + Ribbon                      (another matching image)
+  + Cat                             (adult Victorian cat image)
+Teens / Avatars / Teen Victorian     (its own teen Victorian base image)
+  + Bunny                           (its own teen Victorian bunny image)
+    + Maid                          (its own further version)
+```
+
+### Add versions to your existing layout
+
+1. Keep your **Adults**, **Teens**, **Preteens**, **Children**, and other categories, and the **Avatars** groups inside them. You do not need to recreate your add-ons.
+2. If you want one **Victorian** choice to switch with age, configure the existing Adult Victorian / Teen Victorian / etc. add-ons with the same shared choice name **Victorian**, each available for its corresponding age group. Do the same for Bunny, Cat, or other age-specific text add-ons, using the conditional-choice setup below. Put your actual age choices in groups sharing the exclusive selection set **Age**.
+3. Under **Adult Victorian**, open **Image sub-versions** → **Add sub-version**. Choose **Choice: Bunny** (or an exact add-on such as **Adult Bunny**), optionally name it, select its picture, and click **Add sub-version**.
+4. The new version has its own **Add sub-version** control. Add a **Maid** requirement and its picture, then continue beneath that for more combinations. Add sibling branches for Cat and other choices using the parent's control.
+5. Repeat beneath each age's Victorian base for its own images. A shared Bunny choice automatically resolves to the selected age's Bunny add-on.
+
+Each image-only version requires its parent **and** its extra choice. You still select your normal add-ons in the chat picker; image versions activate automatically and do not repeat their description text. The deepest matching branch supplies the image. An imageless version keeps its nearest available parent image. Turning off a requirement disables all dependent versions; changing age cannot retain a different age's branch.
+
+Version names, parents, extra choices, and pictures can be edited. **Remove branch** removes that image version and its descendants, preserving the original parent and extra add-ons. Unlinked versions whose parent was deleted are shown in the editor so they can be reparented. Uploads and deletions use the native editor's actions to keep its saved draft consistent with later edits. Group avatar changes preserve the pictures on image sub-versions.
+
+Update from GitHub and reload Lumiverse. Existing categories, groups, tag bindings, conditional choices, and saved settings are retained. `npm test` covers nested matching, age switching, parent-image fallback, cycles, arbitrary nesting, and the earlier persistence fixes.
 
 ## 2.5.0 — Group avatars and conditional choices
 
@@ -137,7 +168,7 @@ add-ons and character tags remain owned by Lumiverse.
 
 ## Install
 
-Import the ZIP through Lumiverse's extension manager and enable it. Open a
+Install from the GitHub repository URL through Lumiverse's extension manager and enable it. Open a
 persona's normal **Add-Ons** editor to create groups, order add-ons, and assign
 trigger tags.
 

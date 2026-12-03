@@ -48,7 +48,12 @@ function normalizeLayout(value, addonIds) {
     addonIdsInGroup.forEach((addonId) => claimed.add(addonId));
     const group = { id, name: typeof candidate.name === "string" && candidate.name.trim() ? candidate.name.trim() : "Untitled group", addonIds: addonIdsInGroup, categoryId: categoryIds.has(candidate.categoryId) ? candidate.categoryId : "" };
     if (typeof candidate.selectionSet === "string" && candidate.selectionSet.trim()) group.selectionSet = candidate.selectionSet.trim().slice(0, 80);
-    if (candidate.avatar && typeof candidate.avatar.image_id === "string" && candidate.avatar.image_id) group.avatar = { image_id: candidate.avatar.image_id, avatar_crop_image_id: typeof candidate.avatar.avatar_crop_image_id === "string" ? candidate.avatar.avatar_crop_image_id : null };
+    if (candidate.avatar && typeof candidate.avatar.image_id === "string" && candidate.avatar.image_id) {
+      group.avatar = { image_id: candidate.avatar.image_id, avatar_crop_image_id: typeof candidate.avatar.avatar_crop_image_id === "string" ? candidate.avatar.avatar_crop_image_id : null };
+      if (candidate.avatar.members && typeof candidate.avatar.members === "object") {
+        group.avatar.members = Object.fromEntries(Object.entries(candidate.avatar.members).filter(([member, image]) => known.has(member) && image && typeof image.image_id === "string").map(([member, image]) => [member, { image_id: image.image_id, avatar_crop_image_id: typeof image.avatar_crop_image_id === "string" ? image.avatar_crop_image_id : null }]));
+      }
+    }
     groups.push(group);
   }
   const ungroupedOrder = uniqueStrings(raw.ungroupedOrder).filter((addonId) => known.has(addonId) && !claimed.has(addonId));
@@ -71,7 +76,15 @@ function normalizeLayout(value, addonIds) {
   const collapsedCategoryIds = uniqueStrings(raw.collapsedCategoryIds).filter(id => categoryIds.has(id) || id === "__uncategorized__");
   const variants = {};
   for (const [id, rule] of Object.entries(raw.variants && typeof raw.variants === "object" ? raw.variants : {})) {
-    if (known.has(id) && rule && typeof rule.family === "string" && rule.family.trim()) variants[id] = { family: rule.family.trim().slice(0, 100), when: typeof rule.when === "string" ? rule.when : "" };
+    if (known.has(id) && rule && typeof rule.family === "string" && rule.family.trim()) {
+      variants[id] = { family: rule.family.trim().slice(0, 100), when: typeof rule.when === "string" ? rule.when : "" };
+      if (Array.isArray(rule.also) && rule.also.length) variants[id].also = uniqueStrings(rule.also);
+      if (rule.automatic === true) {
+        variants[id].automatic = true;
+        variants[id].parentId = typeof rule.parentId === "string" ? rule.parentId : "";
+        variants[id].name = typeof rule.name === "string" ? rule.name.trim().slice(0, 120) : "";
+      }
+    }
   }
   return { categories, groups, ungroupedOrder, tagRules, collapsedGroupIds, collapsedCategoryIds, variants };
 }
@@ -116,83 +129,137 @@ function variantFamilies(layout) {
     const key = familyKey(rule.family);
     if (!families.has(key)) families.set(key, { key, name: rule.family, ids: [] });
     families.get(key).ids.push(id);
+    if (rule.automatic) families.get(key).automatic = true;
   }
   return [...families.values()];
 }
-function variantMatches(layout, rule, states) {
-  if (rule.when.startsWith("addon:")) {
-    const id = rule.when.slice(6);
-    return !layout.variants[id] && states[id] === true;
+function conditionsFor(rule) { return uniqueStrings([rule.when, ...(Array.isArray(rule.also) ? rule.also : [])]); }
+function conditionSources(layout, rule, condition) {
+  if (condition.startsWith('addon:')) return [condition.slice(6)];
+  if (condition.startsWith('family:')) return Object.entries(layout.variants).filter(([, item]) => familyKey(item.family) === condition.slice(7) && familyKey(item.family) !== familyKey(rule.family)).map(([id]) => id);
+  if (condition.startsWith('group:')) {
+    const ids = layout.groups.find(group => group.id === condition.slice(6))?.addonIds || [];
+    const plain = ids.filter(id => !layout.variants[id]);
+    return plain.length ? plain : ids.filter(id => familyKey(layout.variants[id]?.family) !== familyKey(rule.family));
   }
-  if (rule.when.startsWith("group:")) {
-    const group = layout.groups.find(item => item.id === rule.when.slice(6));
-    return !!group?.addonIds.some(id => !layout.variants[id] && states[id] === true);
-  }
-  return false;
+  return [];
 }
+function variantMatchInfo(layout, id, states, visiting = new Set()) {
+  const rule = layout.variants[id];
+  if (!rule || visiting.has(id)) return null;
+  const path = new Set(visiting); path.add(id);
+  const conditions = conditionsFor(rule);
+  if (!conditions.length) return null;
+  let depth = 0, exact = 0; const sources = new Set();
+  for (const condition of conditions) {
+    const available = conditionSources(layout, rule, condition).filter(source => states[source] === true).map(source => {
+      const info = layout.variants[source] ? variantMatchInfo(layout, source, states, path) : { depth: 0 };
+      return info ? { source, depth: info.depth } : null;
+    }).filter(Boolean);
+    if (!available.length) return null;
+    depth = Math.max(depth, ...available.map(item => item.depth));
+    for (const item of available) sources.add(item.source);
+    if (condition.startsWith('addon:')) exact++;
+  }
+  return { depth: depth + 1, conditions: conditions.length, exact, sources: [...sources] };
+}
+function variantMatches(layout, rule, states) {
+  const id = Object.keys(layout.variants).find(id => layout.variants[id] === rule);
+  return !!id && !!variantMatchInfo(layout, id, states);
+}
+function compareSpecificity(a, b) { return a.depth - b.depth || a.conditions - b.conditions || a.exact - b.exact; }
 function matchingVariant(layout, family, states) {
-  const matches = family.ids.filter(id => variantMatches(layout, layout.variants[id], states));
-  const exact = matches.filter(id => layout.variants[id].when.startsWith("addon:"));
-  const eligible = exact.length ? exact : matches;
-  return eligible.length === 1 ? eligible[0] : null;
+  const matches = family.ids.map(id => ({ id, info: variantMatchInfo(layout, id, states) })).filter(item => item.info).sort((a,b) => compareSpecificity(b.info,a.info));
+  return matches.length && (matches.length === 1 || compareSpecificity(matches[0].info, matches[1].info) !== 0) ? matches[0].id : null;
+}
+function familyResolutionOrder(layout, families, order = []) {
+  const remaining = new Map(families.map(family => [family.key, family])), resolved = [], done = new Set();
+  while (remaining.size) {
+    const ready = [...remaining.values()].filter(family => family.ids.every(id => conditionsFor(layout.variants[id]).every(condition => conditionSources(layout, layout.variants[id], condition).every(source => !layout.variants[source] || done.has(familyKey(layout.variants[source].family))))));
+    if (!ready.length) break; // Cycles and their dependents stay disabled.
+    ready.sort((a,b) => Math.max(-1,...a.ids.map(id=>order.indexOf(id))) - Math.max(-1,...b.ids.map(id=>order.indexOf(id))));
+    for (const family of ready) { remaining.delete(family.key); done.add(family.key); resolved.push(family); }
+  }
+  return { ordered: resolved, blocked: [...remaining.keys()] };
 }
 function planAddonChoice(layout, addons, current, previousOrder, previousFamilies, action) {
-  const known = new Set(addons.map(addon => addon.id));
-  const avatarFor = id => addons.find(addon => addon.id === id);
-  const hasAvatar = id => !!(avatarFor(id)?.avatar_image_id || avatarFor(id)?.avatar_crop_image_id);
-  const states = Object.fromEntries(addons.map(addon => [addon.id, typeof current?.[addon.id] === "boolean" ? current[addon.id] : addon.enabled === true]));
-  const families = variantFamilies(layout), familyByKey = new Map(families.map(family => [family.key, family]));
-  const chosen = new Set((Array.isArray(previousFamilies) ? previousFamilies : families.filter(family => family.ids.some(id => states[id])).map(family => family.key)).filter(key => familyByKey.has(key)));
-  let order = uniqueStrings(previousOrder).filter(id => known.has(id));
-  const touch = id => { order = [...order.filter(item => item !== id), id]; };
+  const byId = new Map(addons.map(addon=>[addon.id,addon]));
+  const hasAvatar = id => !!(byId.get(id)?.avatar_image_id || byId.get(id)?.avatar_crop_image_id);
+  const states = Object.fromEntries(addons.map(addon => [addon.id, typeof current?.[addon.id] === 'boolean' ? current[addon.id] : addon.enabled === true]));
+  const families = variantFamilies(layout), familyByKey = new Map(families.map(family=>[family.key,family]));
+  const chosen = new Set((Array.isArray(previousFamilies) ? previousFamilies : families.filter(family=>!family.automatic && family.ids.some(id=>states[id])).map(family=>family.key)).filter(key=>familyByKey.has(key) && !familyByKey.get(key).automatic));
+  let order = uniqueStrings(previousOrder).filter(id=>byId.has(id));
+  const touch = id => { order = [...order.filter(item=>item!==id),id]; };
+  const exclusive = (id, exceptFamily) => {
+    const group = layout.groups.find(group=>group.addonIds.includes(id));
+    if (!group?.selectionSet) return;
+    for (const peer of layout.groups.filter(item=>familyKey(item.selectionSet)===familyKey(group.selectionSet))) for (const member of peer.addonIds) {
+      const key = familyKey(layout.variants[member]?.family);
+      if (exceptFamily && key===exceptFamily) continue;
+      states[member]=false; if (key) chosen.delete(key);
+    }
+  };
   if (action.family) {
-    const key = familyKey(action.family), family = familyByKey.get(key);
-    if (!family) throw new Error("This conditional choice no longer exists.");
-    if (chosen.has(key)) chosen.delete(key);
+    const key=familyKey(action.family),family=familyByKey.get(key);
+    if (!family || family.automatic) throw new Error('This conditional choice no longer exists.');
+    if(chosen.has(key))chosen.delete(key);
     else {
-      if (!matchingVariant(layout, family, states)) throw new Error("Choose one matching age or context first. No unique version is configured for the current selection.");
-      chosen.add(key);
+      const match=matchingVariant(layout,family,states);
+      if(!match)throw new Error('Choose one matching age or parent context first. No unique version is configured for the current selection.');
+      exclusive(match,key);chosen.add(key);
     }
-  } else if (!action.reconcile) {
-    const id = action.addonId;
-    if (!known.has(id)) throw new Error("This add-on no longer exists.");
-    const next = !states[id], group = layout.groups.find(item => item.addonIds.includes(id));
-    if (next && group?.selectionSet) {
-      for (const peer of layout.groups.filter(item => familyKey(item.selectionSet) === familyKey(group.selectionSet))) for (const member of peer.addonIds) states[member] = false;
-    }
-    states[id] = next; touch(id);
+  } else if(!action.reconcile) {
+    const id=action.addonId;if(!byId.has(id) || layout.variants[id]?.automatic)throw new Error('This add-on is not a manual choice.');
+    const next=!states[id];if(next)exclusive(id);states[id]=next;touch(id);
   }
-  // Restore the relative recency of selected families so their native avatars
-  // take precedence over an age-group fallback, even when the version is unchanged.
-  const sorted = families.slice().sort((a, b) => Math.max(-1, ...a.ids.map(id => order.indexOf(id))) - Math.max(-1, ...b.ids.map(id => order.indexOf(id))));
-  if (action.family) sorted.sort((a, b) => Number(a.key === familyKey(action.family)) - Number(b.key === familyKey(action.family)));
-  for (const family of sorted) {
-    const previouslyEnabled = new Set(family.ids.filter(id => states[id]));
-    for (const id of family.ids) states[id] = false;
-    const match = chosen.has(family.key) ? matchingVariant(layout, family, states) : null;
-    if (match) {
-      states[match] = true;
-      const rule = layout.variants[match];
-      const sources = rule.when.startsWith("addon:") ? [rule.when.slice(6)] : layout.groups.find(group => "group:" + group.id === rule.when)?.addonIds || [];
-      const latestContext = Math.max(-1, ...sources.filter(id => states[id]).map(id => order.indexOf(id)));
-      if (!action.reconcile || !previouslyEnabled.has(match) || latestContext > order.indexOf(match)) {
-        // A version without its own image explicitly falls back to its selected
-        // context's avatar, rather than an unrelated older add-on image.
-        if (!hasAvatar(match)) {
-          const fallback = sources.filter(id => states[id] && hasAvatar(id)).sort((a, b) => order.indexOf(a) - order.indexOf(b)).at(-1);
-          if (fallback) touch(fallback);
-        }
-        touch(match);
+  const previouslyEnabled = new Set(Object.keys(states).filter(id=>states[id]));
+  for(const id of Object.keys(layout.variants))states[id]=false;
+  const selectedIds = action.family ? familyByKey.get(familyKey(action.family))?.ids || [] : [];
+  const resolutionOrder = selectedIds.length ? [...order.filter(id=>!selectedIds.includes(id)), ...selectedIds] : order;
+  const resolution=familyResolutionOrder(layout,families,resolutionOrder);
+  for(const family of resolution.ordered) {
+    const match=(family.automatic || chosen.has(family.key))?matchingVariant(layout,family,states):null;
+    if(!match)continue;
+    states[match]=true;
+    const info=variantMatchInfo(layout,match,states),rule=layout.variants[match];
+    const latestContext=Math.max(-1,...info.sources.filter(id=>states[id]).map(id=>order.indexOf(id)));
+    if(!action.reconcile || !previouslyEnabled.has(match) || latestContext>order.indexOf(match)) {
+      if(!hasAvatar(match)) {
+        const fallback=info.sources.filter(id=>states[id]&&hasAvatar(id)).sort((a,b)=>order.indexOf(a)-order.indexOf(b)).at(-1);
+        if(fallback)touch(fallback);
       }
+      touch(match);
     }
   }
-  return { states, order, families: [...chosen] };
+  // A parent that owns an image tree keeps its base image until a deeper,
+  // matching sub-version supplies art. All image-only nodes are chat-scoped.
+  const photoTarget=(id,seen=new Set())=>{
+    if(seen.has(id)||!states[id])return null;
+    if(hasAvatar(id))return id;
+    const path=new Set(seen);path.add(id);const rule=layout.variants[id];
+    if(rule?.automatic)return photoTarget(rule.parentId,path);
+    const info=rule?variantMatchInfo(layout,id,states):null;
+    return info?.sources.slice().sort((a,b)=>order.indexOf(b)-order.indexOf(a)).map(source=>photoTarget(source,path)).find(Boolean)||null;
+  };
+  const treeIds = new Set();
+  for(const [id,rule] of Object.entries(layout.variants))if(rule.automatic){treeIds.add(id);if(rule.parentId)treeIds.add(rule.parentId);}
+  const candidates=[...treeIds].filter(id=>states[id]).map(id=>{
+    const info=layout.variants[id]?variantMatchInfo(layout,id,states):{depth:0,conditions:0,exact:0,sources:[]};
+    const target=photoTarget(id);
+    return info&&target?{id,target,info,last:Math.max(order.indexOf(id),...info.sources.map(source=>order.indexOf(source)))}:null;
+  }).filter(Boolean).sort((a,b)=>compareSpecificity(b.info,a.info)||b.last-a.last);
+  const winner=candidates[0],lastPhoto=order.filter(id=>states[id]&&hasAvatar(id)).at(-1);
+  if(winner&&lastPhoto!==winner.target){touch(winner.target);if(winner.id!==winner.target)touch(winner.id);}
+  return {states,order,families:[...chosen]};
 }
+
 
 // src/frontend.ts
 var SETTING_KEY = "personaAddonOrganizer:v1";
 var UNGROUPED_KEY = "__ungrouped__";
 var CSS = `
+  .pao-version-native-hidden{display:none!important}.pao-version-tree,.pao-version-add{margin-top:7px;border:1px solid var(--lumiverse-border);border-radius:7px;padding:6px 8px;color:var(--lumiverse-text);font-size:11px}.pao-version-tree>summary,.pao-version-add>summary{cursor:pointer;font-weight:600}.pao-version-tree-body,.pao-version-fields{display:flex;flex-direction:column;gap:7px;padding-top:8px}.pao-version-node{display:flex;flex-direction:column;gap:6px;padding:8px;border-left:3px solid var(--lumiverse-primary);border-radius:5px;background:var(--lumiverse-bg-elevated);min-width:0}.pao-version-heading{display:flex;gap:6px;align-items:center}.pao-version-heading>.pao-input{flex:1;min-width:0}.pao-version-heading>.pao-help{white-space:nowrap}.pao-version-thumb{width:32px;height:32px;object-fit:cover;border-radius:5px;flex:0 0 32px}.pao-version-file{max-width:100%;width:100%;font:inherit;color:inherit}.pao-version-node>.pao-select,.pao-version-fields>.pao-select{width:100%;max-width:100%;min-width:0}
+
   .pao-group-options,.pao-variant-config{font-size:11px;color:var(--lumiverse-text);border:1px solid var(--lumiverse-border);border-radius:7px;padding:6px 8px}.pao-group-options summary,.pao-variant-config summary{cursor:pointer;font-weight:600}.pao-group-options-body,.pao-variant-fields{display:flex;flex-direction:column;gap:7px;padding-top:8px}.pao-option-label{display:flex;flex-direction:column;gap:4px;font-size:11px}.pao-avatar-tools{display:flex;flex-wrap:wrap;gap:5px}.pao-avatar-tools>.pao-select{flex:1 1 130px;max-width:100%}.pao-variant-hidden{display:none!important}.pao-variant-choice{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 12px;border:0;background:transparent;color:var(--lumiverse-text);font:inherit;font-size:12px;text-align:left;cursor:pointer}.pao-variant-choice[aria-pressed="true"]{background:var(--lumiverse-primary-015,var(--lumiverse-fill-subtle));color:var(--lumiverse-primary)}.pao-variant-choice:disabled{opacity:.5;cursor:default}.pao-variant-state{font-size:10px;color:var(--lumiverse-text-dim)}.pao-choice-status{padding:7px 10px;font-size:11px;color:var(--lumiverse-text-dim)}
 
   .pao-editor-tools{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--lumiverse-border);border-radius:10px;background:var(--lumiverse-fill-subtle);color:var(--lumiverse-text)}.pao-editor-title{font-size:12px;font-weight:700}.pao-help,.pao-status,.pao-empty{font-size:10.5px;line-height:1.4;color:var(--lumiverse-text-dim)}.pao-add-group{display:flex;gap:6px}.pao-input,.pao-select{min-width:0;border:1px solid var(--lumiverse-border);border-radius:6px;background:var(--lumiverse-bg);color:var(--lumiverse-text);font:inherit;font-size:11px;padding:6px 8px;outline:none}.pao-input{width:100%}.pao-input:focus,.pao-select:focus{border-color:var(--lumiverse-primary)}.pao-btn{border:1px solid var(--lumiverse-border);border-radius:6px;background:var(--lumiverse-bg-elevated);color:var(--lumiverse-text);font:inherit;font-size:10.5px;padding:5px 8px;cursor:pointer}.pao-btn:hover{border-color:var(--lumiverse-primary)}.pao-btn:disabled{opacity:.35;cursor:default}.pao-btn-primary{border-color:var(--lumiverse-primary);background:var(--lumiverse-primary);color:var(--lumiverse-primary-contrast,#fff)}.pao-btn-danger{color:var(--lumiverse-danger,#d66)}.pao-icon{width:25px;height:25px;padding:0}.pao-collapse{font-size:12px;flex:0 0 25px}.pao-bind-section{display:flex;flex-direction:column;gap:6px;margin-top:4px;padding-top:9px;border-top:1px solid var(--lumiverse-border)}.pao-profile-bind{display:flex;flex-direction:column;gap:6px;margin-top:4px;padding-top:9px;border-top:1px solid var(--lumiverse-border)}.pao-character-bind-row{display:flex;align-items:center;gap:7px;color:var(--lumiverse-text-dim);font-size:11px}.pao-character-bind-button{width:28px;height:28px;padding:0;flex:0 0 28px}.pao-character-select{flex:1}.pao-character-bind-label{max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pao-character-bind-button.pao-bound{border-color:var(--lumiverse-primary);color:var(--lumiverse-primary);background:var(--lumiverse-primary-015)}.pao-character-bind-label.pao-bound{color:var(--lumiverse-primary)}.pao-bind-title{font-size:11px;font-weight:700}.pao-bind-add{display:grid;grid-template-columns:minmax(110px,1fr) minmax(110px,1fr) auto;gap:6px}.pao-bind-rules{display:flex;flex-direction:column;gap:4px}.pao-bind-rule{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto;align-items:center;gap:6px;padding:5px 7px;border:1px solid var(--lumiverse-border);border-radius:7px;background:var(--lumiverse-bg)}.pao-bind-value{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px}.pao-bind-arrow{color:var(--lumiverse-text-dim)}.pao-group-heading{display:flex;align-items:center;gap:6px;padding:7px 9px;border-bottom:1px solid var(--lumiverse-border);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--lumiverse-primary)}.pao-group-heading .pao-input{font-weight:700;text-transform:none}.pao-group-heading-actions{display:flex;gap:3px;margin-left:auto}.pao-card-controls{display:flex;flex-direction:column;gap:6px;padding-top:7px;border-top:1px dashed var(--lumiverse-border)}.pao-card-row{display:grid;grid-template-columns:minmax(110px,1fr) auto;gap:6px;align-items:center}.pao-order{display:flex;gap:3px}.pao-rule-label{font-size:10px;color:var(--lumiverse-text-dim)}.pao-chips{display:flex;flex-wrap:wrap;gap:4px}.pao-chip{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--lumiverse-primary);border-radius:999px;color:var(--lumiverse-primary);font-size:10px;padding:3px 6px}.pao-chip button{border:0;background:none;color:inherit;padding:0;cursor:pointer}.pao-tag-add{display:flex;gap:5px}.pao-tag-add .pao-input{padding:5px 7px}.pao-native-section-hidden,.pao-collapsed-item{display:none!important}.pao-chat-group{width:100%;display:flex;align-items:center;gap:7px;padding:7px 10px 3px;border:0;border-top:1px solid var(--lumiverse-border);background:transparent;font:inherit;font-size:10px;font-weight:700;text-align:left;text-transform:uppercase;letter-spacing:.05em;color:var(--lumiverse-primary);cursor:pointer}.pao-chat-arrow{width:12px;text-align:center}
@@ -265,22 +332,168 @@ function setup(ctx) {
   const notice = message => document.dispatchEvent(new CustomEvent("pao:settings-saved", { detail: message }));
   const adoptPersona = updated => { personas = personas.map(persona => persona.id === updated.id ? updated : persona); };
   const avatarEndpoint = (personaId, addonId) => `/api/v1/personas/${encodeURIComponent(personaId)}/addons/${encodeURIComponent(addonId)}/avatar`;
+  let versionEditing = false, avatarUiChain = Promise.resolve();
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const waitFor = async (read, message, timeout = 12000) => {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) { if (destroyed) throw new Error('The extension was closed.'); const value = await read(); if (value) return value; await pause(150); }
+    throw new Error(message);
+  };
+  const nativeCardFor = (personaId, addonId) => [...document.querySelectorAll('[data-pao-addon-id]')].find(card => card.dataset.paoAddonId === addonId && card.dataset.paoPersonaId === personaId);
+  const freshPersona = async personaId => { const result = await fetchJson(`/api/v1/personas/${encodeURIComponent(personaId)}`); adoptPersona(result); return result; };
+  const waitForNativeDraft = async personaId => {
+    return await waitFor(async () => {
+      const latest = await freshPersona(personaId), records = [...(latest.metadata?.addons || []), ...(latest.metadata?.attached_global_addons || [])];
+      for (const card of document.querySelectorAll('[data-pao-addon-id]')) {
+        if (card.dataset.paoPersonaId !== personaId) continue;
+        const item = records.find(item => item.id === card.dataset.paoAddonId); if (!item) continue;
+        const label = card.querySelector('input[class*="_addonLabelInput_"]'), content = card.querySelector('textarea[class*="_addonContent_"]'), outlet = card.querySelector('input[class*="_outletInput_"]'), toggle = card.querySelector('button[class*="_addonToggle_"]');
+        if (label && label.value !== (item.label || '')) return null;
+        if (content && content.value !== (item.content || '')) return null;
+        if (outlet && outlet.value !== (item.outlet_name || '')) return null;
+        if (toggle && [...toggle.classList].some(name => /_addonToggleActive(?:Global)?_/.test(name)) !== (item.enabled === true)) return null;
+      }
+      return latest;
+    }, 'Wait for the native add-on edits to finish saving, then try again.');
+  };
+  const nativeImageBusy = personaId => [...document.querySelectorAll('[data-pao-addon-id]')].some(card => card.dataset.paoPersonaId === personaId && card.querySelector('button[class*="_addonAvatarBtn_"]:disabled'));
+  const uploadVersionImage = (personaId, addonId, file, expectedImageId) => {
+    const task = avatarUiChain.then(async () => {
+      const card = nativeCardFor(personaId, addonId), input = card?.querySelector('input[type="file"][class*="_avatarFileInput_"]');
+      if (!input || typeof window.DataTransfer !== 'function') {
+        const form = new FormData(); form.append('avatar', file);
+        const updated = await fetchJson(avatarEndpoint(personaId, addonId), { method: 'POST', body: form }); adoptPersona(updated); return updated;
+      }
+      const before = await waitForNativeDraft(personaId), old = personaAddons(before, globals).find(item => item.id === addonId);
+      if (expectedImageId && (old?.avatar_crop_image_id || old?.avatar_image_id) === expectedImageId && card.querySelector('img[class*="_addonAvatarThumb_"]')?.src.includes(expectedImageId)) return before;
+      await waitFor(() => !nativeImageBusy(personaId), 'Another avatar upload is still running.');
+      const transfer = new window.DataTransfer(); transfer.items.add(file); input.files = transfer.files;
+      input.dispatchEvent(new window.Event('change', { bubbles: true })); await paint();
+      return await waitFor(async () => {
+        const updated = await freshPersona(personaId), current = personaAddons(updated, globals).find(item => item.id === addonId);
+        if (!current?.avatar_image_id || nativeImageBusy(personaId)) return null;
+        if (current.avatar_image_id !== old?.avatar_image_id || (expectedImageId && (current.avatar_crop_image_id || current.avatar_image_id) === expectedImageId)) { await paint(); return updated; }
+        return null;
+      }, 'The image upload was not confirmed. Check Lumiverse’s upload message and try again.', 60000);
+    });
+    avatarUiChain = task.catch(() => {}); return task;
+  };
+  const removeVersionImage = (personaId, addonId) => {
+    const task = avatarUiChain.then(async () => {
+      const card = nativeCardFor(personaId, addonId), button = card?.querySelector('button[class*="_addonAvatarRemoveBtn_"]');
+      if (!button) { const updated = await fetchJson(avatarEndpoint(personaId, addonId), { method: 'DELETE' }); adoptPersona(updated); return updated; }
+      await waitForNativeDraft(personaId); await waitFor(() => !nativeImageBusy(personaId), 'Another avatar upload is still running.');
+      button.click(); await paint();
+      return await waitFor(async () => { const updated = await freshPersona(personaId); return !personaAddons(updated, globals).find(item => item.id === addonId)?.avatar_image_id && !nativeImageBusy(personaId) ? updated : null; }, 'The image removal was not confirmed.');
+    });
+    avatarUiChain = task.catch(() => {}); return task;
+  };
+  const refreshVersionAvatar = async personaId => {
+    await choiceChain;
+    const context = await resolveChatContext();
+    if (!context || context.persona.id !== personaId || currentChatId() !== context.chat.id) return;
+    const m = context.chat.metadata || {};
+    const plan = planAddonChoice(layoutFor(personaId), context.addons, m.persona_addon_states?.[personaId], m.persona_addon_toggle_order?.[personaId], m.pao_variant_choices?.[personaId], { reconcile: true });
+    await commitChoicePlan(context, plan);
+  };
+  const createImageVersion = async (body, personaId, parentId, trigger, name, file) => {
+    if (versionEditing) throw new Error('Finish the current version operation first.');
+    if (!trigger) throw new Error('Choose the additional add-on or choice for this sub-version.');
+    const parent = addonsFor(personaId).find(addon => addon.id === parentId);
+    if (!parent || trigger === 'addon:' + parentId) throw new Error('Choose a different additional add-on.');
+    const layout = layoutFor(personaId);
+    if (Object.values(layout.variants).some(rule => rule.automatic && rule.parentId === parentId && conditionsFor(rule).includes(trigger))) throw new Error('This parent already has a sub-version for that additional choice.');
+    versionEditing = true;
+    try {
+      await saveChain; const initial = await waitForNativeDraft(personaId), beforeIds = new Set((initial.metadata?.addons || []).map(addon => addon.id));
+      const add = body.querySelector('button[class*="_sectionAddBtn_"]');
+      if (!body.isConnected || !add || add.disabled) throw new Error('Open this persona’s native Add-Ons editor to create a sub-version.');
+      const beforeInputs = new Set(body.querySelectorAll('input[class*="_addonLabelInput_"]'));
+      add.click();
+      const input = await waitFor(() => [...body.querySelectorAll('input[class*="_addonLabelInput_"]')].find(input => !beforeInputs.has(input)), 'The native add-on could not be created.');
+      const card = input.closest('[class*="_addonCard_"]'); card?.classList.add('pao-version-native-hidden');
+      const label = (name.trim() || parent.label + ' · ' + trigger.replace(/^(addon|family|group):/, '')).slice(0, 120);
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+      if (setter) setter.call(input, label); else input.value = label;
+      input.dispatchEvent(new window.Event('input', { bubbles: true })); await paint();
+      const toggle = card?.querySelector('button[class*="_addonToggle_"]');
+      if (toggle && [...toggle.classList].some(name => name.includes('_addonToggleActive_'))) { toggle.click(); await paint(); }
+      const updated = await waitFor(async () => {
+        const latest = await freshPersona(personaId);
+        return latest.metadata?.addons?.some(addon => !beforeIds.has(addon.id) && addon.label === label && addon.enabled === false) ? latest : null;
+      }, 'The new add-on did not finish saving. Check the native editor and try again.');
+      const addon = updated.metadata.addons.find(addon => !beforeIds.has(addon.id) && addon.label === label && addon.enabled === false);
+      card.dataset.paoAddonId = addon.id; card.dataset.paoPersonaId = personaId;
+      mutateLayout(personaId, draft => {
+        draft.variants[addon.id] = { family: '__avatar_version__:' + addon.id, when: 'addon:' + parentId, also: [trigger], automatic: true, parentId, name: label };
+        const group = draft.groups.find(group => group.addonIds.includes(parentId));
+        if (group) { draft.ungroupedOrder = draft.ungroupedOrder.filter(id => id !== addon.id); group.addonIds.push(addon.id); }
+      }, 'Sub-version created');
+      await saveChain; if (settingsDirty) throw new Error('The sub-version was created but its settings could not be saved. Retry saving before adding more versions.');
+      if (file) await uploadVersionImage(personaId, addon.id, file);
+      return addon.id;
+    } finally {
+      versionEditing = false; queueScan(); void applyTagAutomation();
+    }
+  };
+  const removeImageBranch = async (personaId, id) => {
+    if (versionEditing) throw new Error('Finish the current version operation first.');
+    const layout = layoutFor(personaId), remove = [], visit = (parent, seen = new Set()) => {
+      if (seen.has(parent)) return; seen.add(parent);
+      for (const [child, rule] of Object.entries(layout.variants)) if (rule.automatic && rule.parentId === parent) visit(child, seen);
+      remove.push(parent);
+    }; visit(id);
+    const answer = await ctx.ui.showConfirm({ title: 'Remove image version?', message: `Remove this image-only version and its ${remove.length - 1} sub-version(s)? The original parent and extra add-ons are kept.`, variant: 'danger', confirmLabel: 'Remove branch', cancelLabel: 'Cancel' });
+    if (!answer.confirmed) return;
+    versionEditing = true;
+    try {
+      await waitForNativeDraft(personaId);
+      for (const target of remove) {
+        const card = nativeCardFor(personaId, target), button = card?.querySelector('button[class*="_addonDeleteBtn_"]');
+        if (!button) throw new Error('Reopen the Add-Ons editor before removing this image version.');
+        button.click(); await paint();
+        await waitFor(async () => !(await freshPersona(personaId)).metadata?.addons?.some(addon => addon.id === target), 'The version deletion was not confirmed.');
+      }
+      mutateLayout(personaId, draft => { for (const target of remove) delete draft.variants[target]; }, 'Image branch removed');
+      await saveChain;
+    } finally { versionEditing = false; queueScan(); void applyTagAutomation(); }
+  };
+
   const bindGroupAvatar = async (personaId, groupId, avatar, file) => {
     await saveChain;
     adoptPersona(await fetchJson(`/api/v1/personas/${encodeURIComponent(personaId)}`));
     const group = layoutFor(personaId).groups.find(item => item.id === groupId);
     if (!group?.addonIds.length) throw new Error("Add an add-on to this group first.");
+    const targetIds = group.addonIds.filter(id => !layoutFor(personaId).variants[id]?.automatic);
+    if (!targetIds.length) throw new Error("Add a main add-on to this group first.");
+    if (targetIds.every(id => nativeCardFor(personaId, id)?.querySelector('input[type="file"][class*="_avatarFileInput_"]')) && typeof window.DataTransfer === "function") {
+      const expectedImageId = file ? null : avatar.avatar_crop_image_id || avatar.image_id;
+      if (!file) {
+        const response = await fetch('/api/v1/images/' + encodeURIComponent(expectedImageId), { credentials: 'same-origin' });
+        if (!response.ok) throw new Error('Could not read the selected avatar image.'); file = await response.blob();
+      }
+      const members = {};
+      for (const id of targetIds) {
+        const updated = await uploadVersionImage(personaId, id, file, expectedImageId);
+        const addon = personaAddons(updated, globals).find(addon => addon.id === id);
+        members[id] = { image_id: addon.avatar_image_id, avatar_crop_image_id: addon.avatar_crop_image_id || null };
+      }
+      const assigned = { ...members[targetIds[0]], members };
+      mutateLayout(personaId, draft => { const target = draft.groups.find(item => item.id === groupId); if (target) target.avatar = assigned; }, 'Group avatar applied');
+      await saveChain; await refreshVersionAvatar(personaId); queueScan(); return assigned;
+    }
     let copied = 0;
     try {
       if (file) {
         const form = new FormData(); form.append("avatar", file);
-        const updated = await fetchJson(avatarEndpoint(personaId, group.addonIds[0]), { method: "POST", body: form });
+        const updated = await fetchJson(avatarEndpoint(personaId, targetIds[0]), { method: "POST", body: form });
         adoptPersona(updated); copied++;
-        const first = personaAddons(updated, globals).find(item => item.id === group.addonIds[0]);
+        const first = personaAddons(updated, globals).find(item => item.id === targetIds[0]);
         if (!first?.avatar_image_id) throw new Error("The server did not return an avatar image.");
         avatar = { image_id: first.avatar_image_id, avatar_crop_image_id: first.avatar_crop_image_id || null };
       }
-      for (const id of group.addonIds.slice(file ? 1 : 0)) {
+      for (const id of targetIds.slice(file ? 1 : 0)) {
         adoptPersona(await fetchJson(avatarEndpoint(personaId, id), { method: "PUT", body: JSON.stringify(avatar) })); copied++;
       }
       mutateLayout(personaId, draft => { const target = draft.groups.find(item => item.id === groupId); if (target) target.avatar = avatar; }, "Group avatar applied");
@@ -291,11 +504,12 @@ function setup(ctx) {
     adoptPersona(await fetchJson(`/api/v1/personas/${encodeURIComponent(personaId)}`));
     const group = layoutFor(personaId).groups.find(item => item.id === groupId);
     if (!group?.avatar) return;
-    for (const addon of addonsFor(personaId).filter(item => group.addonIds.includes(item.id) && item.avatar_image_id === group.avatar.image_id && (item.avatar_crop_image_id || null) === group.avatar.avatar_crop_image_id)) {
-      adoptPersona(await fetchJson(avatarEndpoint(personaId, addon.id), { method: "DELETE" }));
-    }
+    for (const addon of addonsFor(personaId).filter(item => {
+      const inherited = group.avatar.members?.[item.id] || group.avatar;
+      return group.addonIds.includes(item.id) && !layoutFor(personaId).variants[item.id]?.automatic && item.avatar_image_id === inherited.image_id && (item.avatar_crop_image_id || null) === inherited.avatar_crop_image_id;
+    })) await removeVersionImage(personaId, addon.id);
     mutateLayout(personaId, draft => { const target = draft.groups.find(item => item.id === groupId); if (target) delete target.avatar; }, "Group avatar cleared");
-    await saveChain; queueScan();
+    await saveChain; await refreshVersionAvatar(personaId); queueScan();
   };
   const effectiveChatStates = (personaId, views) => {
     const chat = chatSnapshots.get(currentChatId()), binding = characterPersonaBindings[chat?.character_id];
@@ -365,6 +579,89 @@ function setup(ctx) {
     settings.personas[personaId] = normalizeLayout(layout, addonsFor(personaId).map((addon) => addon.id));
     saveSettings(message);
   };
+  const addonPath = (personaId, id) => {
+    const layout = layoutFor(personaId), addon = addonsFor(personaId).find(addon => addon.id === id), group = layout.groups.find(group => group.addonIds.includes(id)), category = layout.categories.find(item => item.id === group?.categoryId);
+    return [category?.name, group?.name, layout.variants[id]?.name || addon?.label || 'Missing add-on'].filter(Boolean).join(' / ');
+  };
+  const versionTriggerOptions = (select, personaId, exclude = []) => {
+    const layout = layoutFor(personaId), empty = make('option', '', 'Choose an additional add-on or choice…'); empty.value = ''; select.append(empty);
+    for (const family of variantFamilies(layout).filter(family => !family.automatic)) { const option = make('option', '', 'Choice: ' + family.name); option.value = 'family:' + family.key; select.append(option); }
+    for (const addon of addonsFor(personaId).filter(addon => !exclude.includes(addon.id))) { const option = make('option', '', 'Add-on: ' + addonPath(personaId, addon.id)); option.value = 'addon:' + addon.id; select.append(option); }
+    for (const group of layout.groups) { const option = make('option', '', 'Group: ' + group.name); option.value = 'group:' + group.id; select.append(option); }
+  };
+  const saveVersionRule = (personaId, id, update) => {
+    const proposed = structuredClone(layoutFor(personaId)); update(proposed.variants[id]);
+    const graph = familyResolutionOrder(proposed, variantFamilies(proposed));
+    if (graph.blocked.includes(familyKey(proposed.variants[id].family))) throw new Error('That would create a circular version dependency. Choose a different parent or extra choice.');
+    mutateLayout(personaId, draft => update(draft.variants[id]), 'Image version saved');
+  };
+  const renderVersionTree = (container, body, personaId, rootId, controller, orphan = false) => {
+    const layout = layoutFor(personaId), views = addonsFor(personaId), byId = new Map(views.map(addon => [addon.id, addon]));
+    const children = parent => Object.entries(layout.variants).filter(([,rule]) => rule.automatic && rule.parentId === parent);
+    const descendants = (parent, seen = new Set()) => { if (seen.has(parent)) return []; seen.add(parent); return children(parent).flatMap(([id]) => [id, ...descendants(id, seen)]); };
+    const details = make('details', 'pao-version-tree'), summary = make('summary', '', orphan ? 'Unlinked image versions' : 'Image sub-versions (' + descendants(rootId).length + ')');
+    details.dataset.paoOptionKey = personaId + ':tree:' + rootId; details.open = expandedEditorOptions.has(details.dataset.paoOptionKey);
+    const content = make('div', 'pao-version-tree-body');
+    content.append(make('div', 'pao-help', 'Each image-only sub-version needs its parent AND the additional choice. Add more levels under any version. The deepest matching image wins; descriptions are not copied.'));
+    const operation = async (status, controls, run) => {
+      controls.forEach(control => control.disabled = true); status.textContent = 'Saving image version…';
+      try { await run(); controller.render(); }
+      catch (error) { status.textContent = error.message; notice(error.message); controls.forEach(control => control.disabled = false); }
+    };
+    const addForm = (parentId, destination) => {
+      const form = make('details', 'pao-version-add'), heading = make('summary', '', '+ Add sub-version');
+      form.dataset.paoOptionKey = personaId + ':new-version:' + parentId; form.open = expandedEditorOptions.has(form.dataset.paoOptionKey);
+      const fields = make('div', 'pao-version-fields'), name = make('input', 'pao-input'), trigger = make('select', 'pao-select'), image = make('input', 'pao-version-file'), save = make('button', 'pao-btn pao-btn-primary', 'Add sub-version'), status = make('div', 'pao-status');
+      name.placeholder = 'Version name (optional)'; name.maxLength = 120; name.setAttribute('aria-label', 'New sub-version name for ' + parentId);
+      trigger.setAttribute('aria-label', 'Additional choice for new version of ' + parentId); versionTriggerOptions(trigger, personaId, [parentId]);
+      image.type = 'file'; image.accept = 'image/*'; image.setAttribute('aria-label', 'Image for new sub-version of ' + parentId);
+      save.type = 'button';
+      save.addEventListener('click', event => {
+        event.preventDefault(); event.stopPropagation();
+        if (!trigger.value) { status.textContent = 'Choose the extra add-on or choice first.'; trigger.focus(); return; }
+        const display = name.value.trim() || (layout.variants[parentId]?.name || byId.get(parentId)?.label || 'Version') + ' · ' + trigger.selectedOptions?.[0]?.textContent;
+        void operation(status, [name, trigger, image, save], () => createImageVersion(body, personaId, parentId, trigger.value, display, image.files?.[0]));
+      });
+      fields.append(name, trigger, make('div', 'pao-help', 'Optional image. Without one, this version keeps the nearest parent image.'), image, save, status); form.append(heading, fields); destination.append(form);
+    };
+    const append = (parentId, depth, path = new Set()) => {
+      if (path.has(parentId)) return; const seen = new Set(path); seen.add(parentId);
+      for (const [id, rule] of children(parentId)) {
+        const node = make('section', 'pao-version-node'), heading = make('div', 'pao-version-heading'), name = make('input', 'pao-input'), depthLabel = make('span', 'pao-help', 'Level ' + (depth + 1));
+        node.dataset.paoVersionId = id; node.style.marginLeft = Math.min(depth, 3) * 8 + 'px';
+        name.value = rule.name || byId.get(id)?.label || 'Image version'; name.maxLength = 120; name.setAttribute('aria-label', 'Version name for ' + id);
+        const imageId = byId.get(id)?.avatar_crop_image_id || byId.get(id)?.avatar_image_id;
+        if (imageId) { const image = make('img', 'pao-version-thumb'); image.alt = ''; image.src = '/api/v1/images/' + encodeURIComponent(imageId) + '?size=sm'; heading.append(image); }
+        heading.append(name, depthLabel); node.append(heading);
+        const trigger = make('select', 'pao-select'), parent = make('select', 'pao-select'), status = make('div', 'pao-status');
+        const excluded = [id, ...descendants(id)];
+        parent.setAttribute('aria-label', 'Parent version for ' + id);
+        for (const addon of views.filter(addon => !excluded.includes(addon.id))) { const option = make('option', '', addonPath(personaId, addon.id)); option.value = addon.id; parent.append(option); }
+        if (!byId.has(rule.parentId)) { const missing = make('option', '', 'Missing parent — choose another'); missing.value = rule.parentId; parent.append(missing); }
+        parent.value = rule.parentId;
+        trigger.setAttribute('aria-label', 'Extra choice for ' + id); versionTriggerOptions(trigger, personaId, excluded);
+        const extra = rule.also?.[0] || '';
+        if (extra && ![...trigger.querySelectorAll('option')].some(option => option.value === extra)) { const missing = make('option', '', 'Missing choice — choose another'); missing.value = extra; trigger.append(missing); }
+        trigger.value = extra;
+        const persist = (update, redraw = false) => { try { saveVersionRule(personaId, id, update); status.textContent = 'Saved'; if (redraw) controller.render(); } catch (error) { status.textContent = error.message; } };
+        name.addEventListener('change', () => persist(target => target.name = name.value.trim() || 'Image version'));
+        trigger.addEventListener('change', () => { if (!trigger.value) { status.textContent = 'Choose an additional requirement.'; return; } persist(target => target.also = [trigger.value]); });
+        parent.addEventListener('change', () => persist(target => { target.parentId = parent.value; target.when = 'addon:' + parent.value; }, true));
+        const photo = make('input', 'pao-version-file'), removePhoto = make('button', 'pao-btn', 'Remove image'), remove = make('button', 'pao-btn pao-btn-danger', 'Remove branch'), actions = make('div', 'pao-avatar-tools');
+        photo.type = 'file'; photo.accept = 'image/*'; photo.setAttribute('aria-label', 'Upload image for version ' + id);
+        removePhoto.type = remove.type = 'button'; removePhoto.disabled = !imageId;
+        photo.addEventListener('change', () => { const file = photo.files?.[0]; if (!file) return; void operation(status, [photo, removePhoto, remove], async () => { await uploadVersionImage(personaId, id, file); await refreshVersionAvatar(personaId); }); });
+        removePhoto.addEventListener('click', () => { void operation(status, [photo, removePhoto, remove], async () => { await removeVersionImage(personaId, id); await refreshVersionAvatar(personaId); }); });
+        remove.addEventListener('click', () => { void operation(status, [photo, removePhoto, remove], () => removeImageBranch(personaId, id)); });
+        actions.append(removePhoto, remove); node.append(make('div', 'pao-help', 'Parent version'), parent, make('div', 'pao-help', 'AND this extra choice'), trigger, photo, actions, status);
+        addForm(id, node); content.append(node); append(id, depth + 1, seen);
+      }
+    };
+    append(rootId, 0);
+    if (byId.has(rootId)) addForm(rootId, content);
+    details.append(summary, content); (container.querySelector('.pao-card-controls') || container).append(details);
+  };
+
   const renderGroupOptions = (body, personaId, group, order, controller, wrappers) => {
     const host = ctx.dom.inject(body, '<details class="pao-group-options"><summary>Group options &amp; avatar</summary><div class="pao-group-options-body"></div></details>', "beforeend");
     host.style.order = String(order); wrappers.push(host);
@@ -400,7 +697,7 @@ function setup(ctx) {
       void run(() => bindGroupAvatar(personaId, group.id, { image_id: addon.avatar_image_id, avatar_crop_image_id: addon.avatar_crop_image_id || null }));
     });
     clear.addEventListener("click", () => { void run(() => clearGroupAvatar(personaId, group.id)); });
-    row.append(upload, source, use, clear, file); content.append(row, status, make("div", "pao-help", "Apply one image to every add-on in this group. You can assign an individual version a different avatar afterwards using its native avatar control."));
+    row.append(upload, source, use, clear, file); content.append(row, status, make("div", "pao-help", "Apply a base image to the main add-ons in this group. Image sub-versions keep their own pictures. Individual add-ons can still have their own avatars."));
   };
   const renderVariantOptions = (host, personaId, addonId, controller) => {
     const layout = layoutFor(personaId), rule = layout.variants[addonId];
@@ -412,19 +709,22 @@ function setup(ctx) {
     condition.setAttribute("aria-label", "Available when");
     const empty = make("option", "", "Available when…"); empty.value = ""; condition.append(empty);
     for (const group of layout.groups.filter(item => !item.addonIds.includes(addonId))) { const option = make("option", "", "Group: " + group.name); option.value = "group:" + group.id; condition.append(option); }
-    for (const addon of addonsFor(personaId).filter(item => item.id !== addonId && !layout.variants[item.id])) { const option = make("option", "", "Add-on: " + addon.label); option.value = "addon:" + addon.id; condition.append(option); }
+    for (const addon of addonsFor(personaId).filter(item => item.id !== addonId && (!layout.variants[item.id] || familyKey(layout.variants[item.id].family) !== familyKey(rule?.family)))) { const option = make("option", "", "Add-on: " + addon.label); option.value = "addon:" + addon.id; condition.append(option); }
     if (rule?.when && ![...condition.querySelectorAll("option")].some(option => option.value === rule.when)) { const missing = make("option", "", "Missing context — choose another"); missing.value = rule.when; condition.append(missing); }
     condition.value = rule?.when || "";
     const save = () => {
       const name = family.value.trim(), when = condition.value;
       const duplicate = Object.entries(layoutFor(personaId).variants).some(([id, item]) => id !== addonId && familyKey(item.family) === familyKey(name) && item.when === when);
       if (name && when && duplicate) { status.textContent = "That choice already has a version for this context."; return; }
+      const proposed = structuredClone(layoutFor(personaId));
+      if (name) proposed.variants[addonId] = { family: name, when }; else delete proposed.variants[addonId];
+      if (name && familyResolutionOrder(proposed, variantFamilies(proposed)).blocked.includes(familyKey(name))) { status.textContent = "That would create a circular dependency. Choose another parent."; return; }
       mutateLayout(personaId, draft => { if (name) draft.variants[addonId] = { family: name, when }; else delete draft.variants[addonId]; }, name && !when ? "Choose a context to finish this conditional version" : "Conditional version saved");
       summary.textContent = name ? "Conditional version: " + name : "Conditional version (optional)";
       status.textContent = name && !when ? "Choose the age/context for this version." : "Saved";
     };
     family.addEventListener("change", save); condition.addEventListener("change", save);
-    fields.append(family, condition, make("div", "pao-help", "Use the same choice name for child, teen and adult versions. Choose the age group (or exact age add-on) each version requires. The chat picker shows one choice and selects the matching version. Its own avatar wins; otherwise the active age avatar remains."), status);
+    fields.append(family, condition, make("div", "pao-help", "Use the same choice name for child, teen and adult versions. Choose the age group or exact parent version this choice requires. Use Image sub-versions below for Victorian → Bunny → Maid and deeper image-only branches."), status);
     details.append(summary, fields); (host.querySelector(".pao-card-controls") || host).append(details);
   };
   const findPersonaForEditor = (body, localInputs) => {
@@ -477,7 +777,8 @@ function setup(ctx) {
         }
       }
       const layout = layoutFor(persona.id), byId = new Map(pairs.map((pair) => [pair.addon.id, pair]));
-      for (const { card } of pairs)
+      for (const { card, addon } of pairs) { card.dataset.paoAddonId = addon.id; card.dataset.paoPersonaId = persona.id; }
+    for (const { card } of pairs)
         card.classList.remove("pao-collapsed-item");
       const top = ctx.dom.inject(body, '<section class="pao-editor-tools"><div class="pao-editor-title">Add-on groups</div><div class="pao-help">Create and order groups here.</div><div class="pao-add-group"><input class="pao-input" placeholder="New group name"><button class="pao-btn pao-btn-primary" type="button">Add group</button></div><div class="pao-bind-section"><div class="pao-bind-title">Add-on tag auto-bind rules</div><div class="pao-help">Each binding is independent. Add as many character tag → add-on pairs as you need.</div><div class="pao-bind-add"><input class="pao-input pao-bind-tag" list="pao-character-tags" placeholder="Character tag"><select class="pao-select pao-bind-addon" aria-label="Add-on"></select><button class="pao-btn pao-bind-button" type="button">Add binding</button></div><div class="pao-bind-rules"></div></div><div class="pao-status">Ready</div></section>', "afterbegin");
       top.style.order = "-2000";
@@ -525,6 +826,9 @@ function setup(ctx) {
       newGroupCategory.setAttribute("aria-label", "New group category");
       for (const category of [{ id: "", name: "Uncategorized" }, ...layout.categories]) { const option = make("option", "", category.name); option.value = category.id; newGroupCategory.append(option); }
       top.querySelector(".pao-add-group").append(newGroupCategory);
+      const knownVersionIds = new Set(addonsFor(persona.id).map(addon => addon.id));
+      const missingParents = new Set(Object.values(layout.variants).filter(rule => rule.automatic && !knownVersionIds.has(rule.parentId)).map(rule => rule.parentId));
+      for (const missing of missingParents) renderVersionTree(top.querySelector(".pao-editor-tools") || top, body, persona.id, missing, controller, true);
       const groupInput = top.querySelector(".pao-add-group .pao-input"), groupButton = top.querySelector(".pao-add-group .pao-btn-primary"), status = top.querySelector(".pao-status");
       const createGroup = (event) => {
         event?.preventDefault();
@@ -684,11 +988,14 @@ function setup(ctx) {
           const pair = byId.get(id);
           if (!pair)
             return;
+          if (layout.variants[id]?.automatic) { pair.card.classList.add("pao-version-native-hidden"); return; }
+          pair.card.classList.remove("pao-version-native-hidden");
           pair.card.style.order = String(-1490 + sectionIndex * 100 + addonIndex);
           pair.card.classList.toggle("pao-collapsed-item", collapsed);
           const controls = ctx.dom.inject(pair.card, '<div class="pao-card-controls"><div class="pao-card-row"><select class="pao-select pao-group-select" aria-label="Add-on group"></select><span class="pao-order"><button class="pao-btn pao-icon pao-up" type="button">↑</button><button class="pao-btn pao-icon pao-down" type="button">↓</button></span></div><div class="pao-rule-label">Activate for any of these character tags:</div><div class="pao-chips"></div><div class="pao-tag-add"><input class="pao-input" list="pao-character-tags" placeholder="Add another trigger tag"><button class="pao-btn" type="button">Add</button></div></div>', "beforeend");
           wrappers.push(controls);
           renderVariantOptions(controls, persona.id, id, controller);
+          renderVersionTree(controls, body, persona.id, id, controller);
           const select = controls.querySelector(".pao-group-select"), none = make("option", "", "Ungrouped");
           none.value = "";
           select.append(none);
@@ -711,7 +1018,18 @@ function setup(ctx) {
             }, "Add-on moved");
             const group = layoutFor(persona.id).groups.find(item => item.id === select.value), addon = addonsFor(persona.id).find(item => item.id === id);
             if (group?.avatar && !addon?.avatar_image_id) {
-              void fetchJson(avatarEndpoint(persona.id, id), { method: "PUT", body: JSON.stringify(group.avatar) }).then(updated => { adoptPersona(updated); notice("Group avatar inherited"); }).catch(error => notice("Add-on moved, but avatar could not be inherited: " + error.message));
+              void (async () => {
+                let updated;
+                if (nativeCardFor(persona.id, id)?.querySelector('input[type="file"][class*="_avatarFileInput_"]') && typeof window.DataTransfer === "function") {
+                  const imageId = group.avatar.avatar_crop_image_id || group.avatar.image_id;
+                  const response = await fetch('/api/v1/images/' + encodeURIComponent(imageId), { credentials: 'same-origin' });
+                  if (!response.ok) throw new Error('Could not read the group image.');
+                  updated = await uploadVersionImage(persona.id, id, await response.blob(), imageId);
+                  const member = personaAddons(updated, globals).find(addon => addon.id === id);
+                  mutateLayout(persona.id, draft => { const target = draft.groups.find(item => item.id === group.id); if (target?.avatar) { target.avatar.members ||= {}; target.avatar.members[id] = { image_id: member.avatar_image_id, avatar_crop_image_id: member.avatar_crop_image_id || null }; } }, 'Group avatar inherited');
+                } else updated = await fetchJson(avatarEndpoint(persona.id, id), { method: "PUT", body: JSON.stringify(group.avatar) });
+                adoptPersona(updated); notice("Group avatar inherited");
+              })().catch(error => notice("Add-on moved, but avatar could not be inherited: " + error.message));
             }
             controller.render();
           });
@@ -774,6 +1092,9 @@ function setup(ctx) {
       });
       rendering = false;
     }, destroy() {
+      for (const wrapper of wrappers) for (const details of wrapper.querySelectorAll("details[data-pao-option-key]")) {
+        if (details.open) expandedEditorOptions.add(details.dataset.paoOptionKey); else expandedEditorOptions.delete(details.dataset.paoOptionKey);
+      }
       for (const wrapper of wrappers.splice(0)) {
         try {
           ctx.dom.uninject(wrapper);
@@ -783,7 +1104,8 @@ function setup(ctx) {
       }
       for (const { card } of pairs) {
         card.style.removeProperty("order");
-        card.classList.remove("pao-collapsed-item");
+        card.classList.remove("pao-collapsed-item", "pao-version-native-hidden");
+        delete card.dataset.paoAddonId; delete card.dataset.paoPersonaId;
       }
       for (const child of [...body.children]) {
         child.classList.remove("pao-native-section-hidden");
@@ -964,7 +1286,7 @@ function setup(ctx) {
       const pair = pairs.find(item => item.button === event.target || item.button.contains(event.target));
       if (!pair) return;
       const current = layoutFor(scored.persona.id), group = current.groups.find(item => item.addonIds.includes(pair.addon.id));
-      const conditionalSource = Object.values(current.variants).some(rule => rule.when === "addon:" + pair.addon.id || (group && rule.when === "group:" + group.id));
+      const conditionalSource = Object.values(current.variants).some(rule => conditionsFor(rule).some(condition => condition === "addon:" + pair.addon.id || (group && condition === "group:" + group.id)));
       if (!group?.selectionSet && !conditionalSource && !current.variants[pair.addon.id]) return;
       event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation();
       const rule = current.variants[pair.addon.id];
@@ -985,7 +1307,8 @@ function setup(ctx) {
       popover.querySelectorAll(':scope > [class*="_popDivider_"],:scope > [class*="_quickSetName_"]').forEach((element) => element.classList.add("pao-native-section-hidden"));
       const states = effectiveChatStates(scored.persona.id, scored.views);
       const desired = chatSnapshots.get(currentChatId())?.metadata?.pao_variant_choices?.[scored.persona.id];
-      for (const family of variantFamilies(currentLayout)) {
+      for (const [id, rule] of Object.entries(currentLayout.variants)) if (rule.automatic) { byId.get(id)?.classList.add("pao-variant-hidden"); byId.delete(id); }
+      for (const family of variantFamilies(currentLayout).filter(family => !family.automatic)) {
         const native = family.ids.filter(id => byId.has(id));
         if (!native.length) continue;
         const match = matchingVariant(currentLayout, family, states);
@@ -1087,6 +1410,7 @@ function setup(ctx) {
   };
   const scan = () => {
     scanQueued = false;
+    if (versionEditing) return;
     for (const [body, controller] of [...editorControllers])
       if (!body.isConnected) {
         controller.destroy();
@@ -1161,7 +1485,7 @@ function setup(ctx) {
     return { chat, persona, character, addons: personaAddons(persona, globals).map(addon => ({ ...addon, enabled: boundStates[addon.id] ?? addon.enabled })) };
   }
   async function applyTagAutomation() {
-    if (automationBusy || destroyed || choicePending) return;
+    if (automationBusy || destroyed || choicePending || versionEditing) return;
     automationBusy = true;
     try {
       const context = await resolveChatContext();
