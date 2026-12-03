@@ -669,6 +669,21 @@ function setup(ctx) {
     details.append(summary, content); (container.querySelector('.pao-card-controls') || container).append(details);
   };
 
+  const renderExistingAddonVersions = (container, body, personaId, ids, controller) => {
+    const layout = layoutFor(personaId);
+    for (const id of ids) {
+      if (layout.variants[id]?.automatic) continue;
+      const hasTree = Object.values(layout.variants).some(rule => rule.automatic && rule.parentId === id);
+      if (!layout.variants[id] && !hasTree) continue;
+      const section = make('details', 'pao-existing-version');
+      section.dataset.paoOptionKey = personaId + ':existing-version:' + id;
+      section.open = expandedEditorOptions.has(section.dataset.paoOptionKey);
+      section.append(make('summary', '', 'Existing versions: ' + addonPath(personaId, id)));
+      if (layout.variants[id]) renderVariantOptions(section, personaId, id, controller);
+      if (hasTree) renderVersionTree(section, body, personaId, id, controller);
+      container.append(section);
+    }
+  };
   const renderGroupOptions = (body, personaId, group, order, controller, wrappers) => {
     const host = ctx.dom.inject(body, '<details class="pao-group-options"><summary>Group options &amp; avatar</summary><div class="pao-group-options-body"></div></details>', "beforeend");
     host.style.order = String(order); wrappers.push(host);
@@ -706,6 +721,7 @@ function setup(ctx) {
     clear.addEventListener("click", () => { void run(() => clearGroupAvatar(personaId, group.id)); });
     row.append(upload, source, use, clear, file); content.append(row, status, make("div", "pao-help", "Apply a base image to the main add-ons in this group. Image sub-versions keep their own pictures. Individual add-ons can still have their own avatars."));
     renderVersionTree(content, body, personaId, 'group:' + group.id, controller);
+    renderExistingAddonVersions(content, body, personaId, group.addonIds, controller);
   };
   const renderVariantOptions = (host, personaId, addonId, controller) => {
     const layout = layoutFor(personaId), rule = layout.variants[addonId];
@@ -837,6 +853,7 @@ function setup(ctx) {
       const knownVersionIds = new Set([...addonsFor(persona.id).map(addon => addon.id), ...layout.groups.map(group => 'group:' + group.id)]);
       const missingParents = new Set(Object.values(layout.variants).filter(rule => rule.automatic && !knownVersionIds.has(rule.parentId)).map(rule => rule.parentId));
       for (const missing of missingParents) renderVersionTree(top.querySelector(".pao-editor-tools") || top, body, persona.id, missing, controller, true);
+      renderExistingAddonVersions(top.querySelector(".pao-editor-tools") || top, body, persona.id, layout.ungroupedOrder, controller);
       const groupInput = top.querySelector(".pao-add-group .pao-input"), groupButton = top.querySelector(".pao-add-group .pao-btn-primary"), status = top.querySelector(".pao-status");
       const createGroup = (event) => {
         event?.preventDefault();
@@ -1002,8 +1019,6 @@ function setup(ctx) {
           pair.card.classList.toggle("pao-collapsed-item", collapsed);
           const controls = ctx.dom.inject(pair.card, '<div class="pao-card-controls"><div class="pao-card-row"><select class="pao-select pao-group-select" aria-label="Add-on group"></select><span class="pao-order"><button class="pao-btn pao-icon pao-up" type="button">↑</button><button class="pao-btn pao-icon pao-down" type="button">↓</button></span></div><div class="pao-rule-label">Activate for any of these character tags:</div><div class="pao-chips"></div><div class="pao-tag-add"><input class="pao-input" list="pao-character-tags" placeholder="Add another trigger tag"><button class="pao-btn" type="button">Add</button></div></div>', "beforeend");
           wrappers.push(controls);
-          renderVariantOptions(controls, persona.id, id, controller);
-          renderVersionTree(controls, body, persona.id, id, controller);
           const select = controls.querySelector(".pao-group-select"), none = make("option", "", "Ungrouped");
           none.value = "";
           select.append(none);

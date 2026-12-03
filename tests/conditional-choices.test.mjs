@@ -172,10 +172,13 @@ test('clear group image removes inherited images but preserves later custom imag
   h.setAvatar('adult30', 'custom'); await h.api.clearGroupAvatar('p', 'adult');
   assert.equal(h.persona().metadata.addons[0].avatar_image_id, undefined); assert.equal(h.persona().metadata.addons[1].avatar_image_id, 'custom'); assert.equal(h.settings().personas.p.groups[0].avatar, undefined);
 });
-test('editor exposes group and conditional controls and picker shows one family choice', async () => {
+test('editor keeps version controls in group options and picker shows one family choice', async () => {
   const h = await harness(); h.api.mountEditor(h.editor);
   assert.equal(h.editor.querySelector('[aria-label="Exclusive selection set for Adult"]').value, 'Age');
-  assert.ok(h.editor.querySelector('[aria-label="Upload avatar for Adult"]')); assert.equal(h.editor.querySelectorAll('[aria-label="Shared choice name"]').length, 8);
+  assert.ok(h.editor.querySelector('[aria-label="Upload avatar for Adult"]')); assert.equal(h.editor.querySelectorAll('[aria-label="Shared choice name"]').length, 3);
+  assert.equal(h.editor.querySelectorAll('[data-pao-addon-id] .pao-variant-config, [data-pao-addon-id] .pao-version-tree').length, 0);
+  assert.equal(h.editor.querySelectorAll('.pao-group-options .pao-variant-config').length, 3);
+  assert.ok(h.editor.querySelector('.pao-group-options .pao-version-tree'));
   h.api.mountChatPopover(h.popover); assert.equal(h.popover.querySelectorAll('.pao-variant-choice').length, 1); assert.equal(h.popover.querySelector('.pao-variant-label').textContent, 'Cat demihuman'); assert.equal(h.popover.querySelectorAll('.pao-variant-hidden').length, 3);
 });
 
