@@ -118,7 +118,7 @@ async function harness({ catAvatar = true, bound = false } = {}) {
       return response([]);
     }
   };
-  const code = source.replace('  const observer = new MutationObserver(queueScan);', '  globalThis.api = {refreshData,mountEditor,mountChatPopover,chooseAddon,bindGroupAvatar,clearGroupAvatar,applyTagAutomation,waitForNativeDraft,layoutFor,mutateLayout,saved:()=>saveChain}; return;\n  const observer = new MutationObserver(queueScan);').replace(/export\s*\{\s*setup\s*\};?\s*$/, '');
+  const code = source.replace('  const observer = new MutationObserver(queueScan);', '  globalThis.api = {refreshData,mountEditor,mountChatPopover,chooseAddon,bindGroupAvatar,clearGroupAvatar,applyTagAutomation,waitForNativeDraft,layoutFor,mutateLayout,choicesSettled:()=>choiceChain,saved:()=>saveChain}; return;\n  const observer = new MutationObserver(queueScan);').replace(/export\s*\{\s*setup\s*\};?\s*$/, '');
   runInNewContext(code + '\nsetup(ctx);', context); await context.api.refreshData(); await new Promise(resolve => setImmediate(resolve));
   const avatar = () => { const rows = [...persona.metadata.addons, ...persona.metadata.attached_global_addons], m = chats['chat-1'].metadata; for (const id of [...m.persona_addon_toggle_order.p].reverse()) { const row = rows.find(a => a.id === id); if (row?.avatar_image_id && m.persona_addon_states.p[id]) return row.avatar_image_id; } return null; };
   return { api: context.api, document, window, editor, popover, writes, avatars, chats, avatar, persona: () => structuredClone(persona), settings: () => structuredClone(settings),
@@ -225,4 +225,31 @@ test('a newly selected independent family takes avatar precedence over an earlie
   const result = model.planAddonChoice(l, rows, { adult25: true, shy: true }, ['adult25', 'shy'], ['style'], { family: 'Cat demihuman' });
   assert.equal(result.states.shy, true); assert.equal(result.states.catAdult, true);
   assert.equal(result.order.at(-1), 'catAdult');
+});
+
+
+test('a pending selection cannot redraw headings after its picker controller was replaced', async () => {
+  const h = await harness(); await h.api.chooseAddon('p', { family: 'Cat demihuman' });
+  h.api.mountChatPopover(h.popover);
+  const count = h.popover.querySelectorAll('.pao-chat-group').length;
+  h.hold(); h.popover.querySelector('.pao-variant-choice').dispatchEvent(new h.window.Event('click', { bubbles: true }));
+  while (!h.held()) await new Promise(resolve => setImmediate(resolve));
+  h.api.mutateLayout('p', draft => { draft.groups[0].name = 'Adult ages'; }, 'Rename group');
+  h.api.mountChatPopover(h.popover);
+  assert.equal(h.popover.querySelectorAll('.pao-chat-group').length, count);
+  h.release(); await h.api.choicesSettled(); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.popover.querySelectorAll('.pao-chat-group').length, count);
+  h.api.mountChatPopover(h.popover);
+  assert.equal(h.popover.querySelectorAll('.pao-chat-group').length, count);
+  assert.equal(h.popover.querySelectorAll('.pao-variant-choice').length, 1);
+});
+
+test('a native row replacement rebinds the picker even when IDs and labels stay the same', async () => {
+  const h = await harness(); h.api.mountChatPopover(h.popover);
+  const count = h.popover.querySelectorAll('.pao-chat-group').length;
+  const old = h.popover.querySelector('[data-addon="adult25"]'), replacement = old.cloneNode(true);
+  replacement.style.removeProperty('order'); old.replaceWith(replacement);
+  h.api.mountChatPopover(h.popover);
+  assert.ok(Number(replacement.style.order) >= 100);
+  assert.equal(h.popover.querySelectorAll('.pao-chat-group').length, count);
 });

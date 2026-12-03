@@ -1269,16 +1269,16 @@ function setup(ctx) {
     const pairs = buttons.map((button) => ({ button, addon: labelQueues.get(addonLabelFromChatButton(button))?.shift() })).filter((pair) => !!pair.addon);
     const signature = `${scored.persona.id}|${pairs.map((pair) => pair.addon.id).join("|")}|${JSON.stringify(layout.groups)}|${JSON.stringify(layout.categories)}|${layout.collapsedCategoryIds.join(",")}|${layout.ungroupedOrder.join(",")}|${layout.collapsedGroupIds.join(",")}|${JSON.stringify(layout.variants)}|${JSON.stringify(chatSnapshots.get(currentChatId())?.metadata?.persona_addon_states?.[scored.persona.id])}|${JSON.stringify(chatSnapshots.get(currentChatId())?.metadata?.pao_variant_choices?.[scored.persona.id])}`, existing = chatControllers.get(popover);
     if (existing) {
-      if (existing.signature !== signature) {
+      if (existing.signature !== signature || existing.nativeButtons.length !== buttons.length || buttons.some((button, index) => button !== existing.nativeButtons[index]) || existing.wrappers.some(wrapper => !popover.contains(wrapper))) {
         existing.destroy();
         chatControllers.delete(popover);
       } else
         return;
     }
     const wrappers = [];
-    let choiceBusy = false, choiceStatus = "";
+    let choiceBusy = false, choiceStatus = "", disposed = false;
     const runChoice = action => {
-      if (choiceBusy) return;
+      if (choiceBusy || disposed || destroyed) return;
       choiceBusy = true; choiceStatus = "Saving choice…"; controller.render();
       chooseAddon(scored.persona.id, action).then(() => { choiceStatus = ""; }).catch(error => { choiceStatus = error.message; }).finally(() => { choiceBusy = false; if (popover.isConnected) controller.render(); });
     };
@@ -1293,7 +1293,10 @@ function setup(ctx) {
       runChoice(rule ? { family: rule.family } : { addonId: pair.addon.id });
     };
     popover.addEventListener("click", interceptChoice, true);
-    const controller = { signature, wrappers, render() {
+    const controller = { signature, wrappers, nativeButtons: buttons, render() {
+      // A save can finish after a scan replaced this controller. Never let its
+      // completion recreate headings that the new controller already owns.
+      if (disposed || destroyed || !popover.isConnected || chatControllers.get(popover) !== controller) return;
       for (const wrapper of wrappers.splice(0)) {
         try {
           ctx.dom.uninject(wrapper);
@@ -1391,6 +1394,7 @@ function setup(ctx) {
         }
       }
     }, destroy() {
+      disposed = true;
       popover.removeEventListener("click", interceptChoice, true);
       for (const wrapper of wrappers.splice(0)) {
         try {
