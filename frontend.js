@@ -140,7 +140,7 @@ function conditionSources(layout, rule, condition) {
   if (condition.startsWith('group:')) {
     const ids = layout.groups.find(group => group.id === condition.slice(6))?.addonIds || [];
     const plain = ids.filter(id => !layout.variants[id]);
-    return plain.length ? plain : ids.filter(id => familyKey(layout.variants[id]?.family) !== familyKey(rule.family));
+    return plain.length ? plain : ids.filter(id => !layout.variants[id]?.automatic && familyKey(layout.variants[id]?.family) !== familyKey(rule.family));
   }
   return [];
 }
@@ -237,12 +237,15 @@ function planAddonChoice(layout, addons, current, previousOrder, previousFamilie
     if(seen.has(id)||!states[id])return null;
     if(hasAvatar(id))return id;
     const path=new Set(seen);path.add(id);const rule=layout.variants[id];
-    if(rule?.automatic)return photoTarget(rule.parentId,path);
+    if(rule?.automatic){
+      if(rule.parentId.startsWith('group:')) return conditionSources(layout,rule,rule.parentId).filter(source=>states[source]).sort((a,b)=>order.indexOf(b)-order.indexOf(a)).map(source=>photoTarget(source,path)).find(Boolean)||null;
+      return photoTarget(rule.parentId,path);
+    }
     const info=rule?variantMatchInfo(layout,id,states):null;
     return info?.sources.slice().sort((a,b)=>order.indexOf(b)-order.indexOf(a)).map(source=>photoTarget(source,path)).find(Boolean)||null;
   };
   const treeIds = new Set();
-  for(const [id,rule] of Object.entries(layout.variants))if(rule.automatic){treeIds.add(id);if(rule.parentId)treeIds.add(rule.parentId);}
+  for(const [id,rule] of Object.entries(layout.variants))if(rule.automatic){treeIds.add(id);if(rule.parentId?.startsWith('group:'))for(const source of conditionSources(layout,rule,rule.parentId))treeIds.add(source);else if(rule.parentId)treeIds.add(rule.parentId);}
   const candidates=[...treeIds].filter(id=>states[id]).map(id=>{
     const info=layout.variants[id]?variantMatchInfo(layout,id,states):{depth:0,conditions:0,exact:0,sources:[]};
     const target=photoTarget(id);
@@ -400,7 +403,8 @@ function setup(ctx) {
   const createImageVersion = async (body, personaId, parentId, trigger, name, file) => {
     if (versionEditing) throw new Error('Finish the current version operation first.');
     if (!trigger) throw new Error('Choose the additional add-on or choice for this sub-version.');
-    const parent = addonsFor(personaId).find(addon => addon.id === parentId);
+    const parentGroup = parentId.startsWith('group:') ? layoutFor(personaId).groups.find(group => 'group:' + group.id === parentId) : null;
+    const parent = parentGroup ? { label: parentGroup.name } : addonsFor(personaId).find(addon => addon.id === parentId);
     if (!parent || trigger === 'addon:' + parentId) throw new Error('Choose a different additional add-on.');
     const layout = layoutFor(personaId);
     if (Object.values(layout.variants).some(rule => rule.automatic && rule.parentId === parentId && conditionsFor(rule).includes(trigger))) throw new Error('This parent already has a sub-version for that additional choice.');
@@ -426,8 +430,8 @@ function setup(ctx) {
       const addon = updated.metadata.addons.find(addon => !beforeIds.has(addon.id) && addon.label === label && addon.enabled === false);
       card.dataset.paoAddonId = addon.id; card.dataset.paoPersonaId = personaId;
       mutateLayout(personaId, draft => {
-        draft.variants[addon.id] = { family: '__avatar_version__:' + addon.id, when: 'addon:' + parentId, also: [trigger], automatic: true, parentId, name: label };
-        const group = draft.groups.find(group => group.addonIds.includes(parentId));
+        draft.variants[addon.id] = { family: '__avatar_version__:' + addon.id, when: parentGroup ? parentId : 'addon:' + parentId, also: [trigger], automatic: true, parentId, name: label };
+        const group = parentGroup ? draft.groups.find(group => group.id === parentGroup.id) : draft.groups.find(group => group.addonIds.includes(parentId));
         if (group) { draft.ungroupedOrder = draft.ungroupedOrder.filter(id => id !== addon.id); group.addonIds.push(addon.id); }
       }, 'Sub-version created');
       await saveChain; if (settingsDirty) throw new Error('The sub-version was created but its settings could not be saved. Retry saving before adding more versions.');
@@ -599,9 +603,11 @@ function setup(ctx) {
     const layout = layoutFor(personaId), views = addonsFor(personaId), byId = new Map(views.map(addon => [addon.id, addon]));
     const children = parent => Object.entries(layout.variants).filter(([,rule]) => rule.automatic && rule.parentId === parent);
     const descendants = (parent, seen = new Set()) => { if (seen.has(parent)) return []; seen.add(parent); return children(parent).flatMap(([id]) => [id, ...descendants(id, seen)]); };
-    const details = make('details', 'pao-version-tree'), summary = make('summary', '', orphan ? 'Unlinked image versions' : 'Image sub-versions (' + descendants(rootId).length + ')');
+    const rootGroup = layout.groups.find(group => 'group:' + group.id === rootId);
+    const details = make('details', 'pao-version-tree'), summary = make('summary', '', orphan ? 'Unlinked image versions' : (rootGroup ? 'Group image sub-versions (' : 'Image sub-versions (') + descendants(rootId).length + ')');
     details.dataset.paoOptionKey = personaId + ':tree:' + rootId; details.open = expandedEditorOptions.has(details.dataset.paoOptionKey);
     const content = make('div', 'pao-version-tree-body');
+    if (rootGroup) content.append(make('div', 'pao-help', 'Create one image version for the whole ' + rootGroup.name + ' group. It applies when any age/add-on in this group and the extra choice are selected, including ages you add later.'));
     content.append(make('div', 'pao-help', 'Each image-only sub-version needs its parent AND the additional choice. Add more levels under any version. The deepest matching image wins; descriptions are not copied.'));
     const operation = async (status, controls, run) => {
       controls.forEach(control => control.disabled = true); status.textContent = 'Saving image version…';
@@ -619,7 +625,7 @@ function setup(ctx) {
       save.addEventListener('click', event => {
         event.preventDefault(); event.stopPropagation();
         if (!trigger.value) { status.textContent = 'Choose the extra add-on or choice first.'; trigger.focus(); return; }
-        const display = name.value.trim() || (layout.variants[parentId]?.name || byId.get(parentId)?.label || 'Version') + ' · ' + trigger.selectedOptions?.[0]?.textContent;
+        const display = name.value.trim() || (layout.variants[parentId]?.name || byId.get(parentId)?.label || rootGroup?.name || 'Version') + ' · ' + trigger.selectedOptions?.[0]?.textContent;
         void operation(status, [name, trigger, image, save], () => createImageVersion(body, personaId, parentId, trigger.value, display, image.files?.[0]));
       });
       fields.append(name, trigger, make('div', 'pao-help', 'Optional image. Without one, this version keeps the nearest parent image.'), image, save, status); form.append(heading, fields); destination.append(form);
@@ -636,8 +642,9 @@ function setup(ctx) {
         const trigger = make('select', 'pao-select'), parent = make('select', 'pao-select'), status = make('div', 'pao-status');
         const excluded = [id, ...descendants(id)];
         parent.setAttribute('aria-label', 'Parent version for ' + id);
+        for (const group of layout.groups) { const option = make('option', '', 'Group: ' + group.name); option.value = 'group:' + group.id; parent.append(option); }
         for (const addon of views.filter(addon => !excluded.includes(addon.id))) { const option = make('option', '', addonPath(personaId, addon.id)); option.value = addon.id; parent.append(option); }
-        if (!byId.has(rule.parentId)) { const missing = make('option', '', 'Missing parent — choose another'); missing.value = rule.parentId; parent.append(missing); }
+        if (!byId.has(rule.parentId) && !layout.groups.some(group => 'group:' + group.id === rule.parentId)) { const missing = make('option', '', 'Missing parent — choose another'); missing.value = rule.parentId; parent.append(missing); }
         parent.value = rule.parentId;
         trigger.setAttribute('aria-label', 'Extra choice for ' + id); versionTriggerOptions(trigger, personaId, excluded);
         const extra = rule.also?.[0] || '';
@@ -646,7 +653,7 @@ function setup(ctx) {
         const persist = (update, redraw = false) => { try { saveVersionRule(personaId, id, update); status.textContent = 'Saved'; if (redraw) controller.render(); } catch (error) { status.textContent = error.message; } };
         name.addEventListener('change', () => persist(target => target.name = name.value.trim() || 'Image version'));
         trigger.addEventListener('change', () => { if (!trigger.value) { status.textContent = 'Choose an additional requirement.'; return; } persist(target => target.also = [trigger.value]); });
-        parent.addEventListener('change', () => persist(target => { target.parentId = parent.value; target.when = 'addon:' + parent.value; }, true));
+        parent.addEventListener('change', () => persist(target => { target.parentId = parent.value; target.when = parent.value.startsWith('group:') ? parent.value : 'addon:' + parent.value; }, true));
         const photo = make('input', 'pao-version-file'), removePhoto = make('button', 'pao-btn', 'Remove image'), remove = make('button', 'pao-btn pao-btn-danger', 'Remove branch'), actions = make('div', 'pao-avatar-tools');
         photo.type = 'file'; photo.accept = 'image/*'; photo.setAttribute('aria-label', 'Upload image for version ' + id);
         removePhoto.type = remove.type = 'button'; removePhoto.disabled = !imageId;
@@ -658,7 +665,7 @@ function setup(ctx) {
       }
     };
     append(rootId, 0);
-    if (byId.has(rootId)) addForm(rootId, content);
+    if (byId.has(rootId) || rootGroup) addForm(rootId, content);
     details.append(summary, content); (container.querySelector('.pao-card-controls') || container).append(details);
   };
 
@@ -698,6 +705,7 @@ function setup(ctx) {
     });
     clear.addEventListener("click", () => { void run(() => clearGroupAvatar(personaId, group.id)); });
     row.append(upload, source, use, clear, file); content.append(row, status, make("div", "pao-help", "Apply a base image to the main add-ons in this group. Image sub-versions keep their own pictures. Individual add-ons can still have their own avatars."));
+    renderVersionTree(content, body, personaId, 'group:' + group.id, controller);
   };
   const renderVariantOptions = (host, personaId, addonId, controller) => {
     const layout = layoutFor(personaId), rule = layout.variants[addonId];
@@ -826,7 +834,7 @@ function setup(ctx) {
       newGroupCategory.setAttribute("aria-label", "New group category");
       for (const category of [{ id: "", name: "Uncategorized" }, ...layout.categories]) { const option = make("option", "", category.name); option.value = category.id; newGroupCategory.append(option); }
       top.querySelector(".pao-add-group").append(newGroupCategory);
-      const knownVersionIds = new Set(addonsFor(persona.id).map(addon => addon.id));
+      const knownVersionIds = new Set([...addonsFor(persona.id).map(addon => addon.id), ...layout.groups.map(group => 'group:' + group.id)]);
       const missingParents = new Set(Object.values(layout.variants).filter(rule => rule.automatic && !knownVersionIds.has(rule.parentId)).map(rule => rule.parentId));
       for (const missing of missingParents) renderVersionTree(top.querySelector(".pao-editor-tools") || top, body, persona.id, missing, controller, true);
       const groupInput = top.querySelector(".pao-add-group .pao-input"), groupButton = top.querySelector(".pao-add-group .pao-btn-primary"), status = top.querySelector(".pao-status");

@@ -81,3 +81,59 @@ test('a stale active parent from a different age cannot satisfy a nested rule',(
   const f=fixture(),l=f.layout(),family=m.variantFamilies(l).find(f=>f.key==='__avatar_version__:adultvicbunny');
   assert.equal(m.matchingVariant(l,family,{teen:true,vicAdult:true,bunnyAdult:true}),null);
 });
+
+
+function groupFixture() {
+  const ids = ['age11','age12','age13','age18','age21','cat','maid','preteenCat','adultCat','preteenCatMaid'];
+  const addons = ids.map(id => ({ id, enabled: false, content: id.endsWith('Cat') || id==='preteenCatMaid' ? '' : id, avatar_image_id: 'image:'+id }));
+  const raw = { groups: [
+    { id:'preteen',name:'Preteen',selectionSet:'Age',addonIds:['age11','age12','age13','preteenCat','preteenCatMaid'] },
+    { id:'adult',name:'Adult',selectionSet:'Age',addonIds:['age18','age21','adultCat'] },
+    { id:'species',name:'Demihumans',addonIds:['cat','maid'] }
+  ], variants: {
+    preteenCat:{family:'__avatar_version__:preteenCat',when:'group:preteen',parentId:'group:preteen',also:['addon:cat'],automatic:true,name:'Preteen Cat'},
+    adultCat:{family:'__avatar_version__:adultCat',when:'group:adult',parentId:'group:adult',also:['addon:cat'],automatic:true,name:'Adult Cat'},
+    preteenCatMaid:{family:'__avatar_version__:preteenCatMaid',when:'addon:preteenCat',parentId:'preteenCat',also:['addon:maid'],automatic:true,name:'Preteen Cat Maid'}
+  }};
+  const plan=(states,action={reconcile:true},order=[])=>copy(m.planAddonChoice(m.normalizeLayout(raw,addons.map(a=>a.id)),addons,states,order,[],action));
+  const photo=p=>[...p.order].reverse().find(id=>p.states[id]&&addons.find(a=>a.id===id)?.avatar_image_id);
+  return {raw,addons,plan,photo};
+}
+
+test('one group-wide Cat image applies to every preteen age and changes to the adult group image',()=>{
+  const f=groupFixture();
+  for (const age of ['age11','age12','age13']) {
+    const p=f.plan({[age]:true,cat:true});
+    assert.equal(p.states.preteenCat,true);assert.equal(p.states.adultCat,false);assert.equal(f.photo(p),'preteenCat');
+    const adult=f.plan(p.states,{addonId:'age18'},p.order);
+    assert.equal(adult.states[age],false);assert.equal(adult.states.preteenCat,false);assert.equal(adult.states.adultCat,true);assert.equal(f.photo(adult),'adultCat');
+  }
+});
+
+test('turning off Cat restores the age image and group-wide image versions do not add text',()=>{
+  const f=groupFixture(),p=f.plan({age12:true,cat:true}),off=f.plan(p.states,{addonId:'cat'},p.order);
+  assert.equal(off.states.preteenCat,false);assert.equal(f.photo(off),'age12');
+  assert.equal(f.addons.find(a=>a.id==='preteenCat').content,'');
+});
+
+test('ages added later inherit a group version without copying its rule or image',()=>{
+  const f=groupFixture();f.addons.push({id:'newAge',enabled:false,avatar_image_id:'new-age-image'});f.raw.groups[0].addonIds.push('newAge');
+  const p=f.plan({newAge:true,cat:true});assert.equal(p.states.preteenCat,true);assert.equal(f.photo(p),'preteenCat');
+});
+
+test('group-wide versions support further nested images and stable refreshes',()=>{
+  const f=groupFixture(),p=f.plan({age13:true,cat:true,maid:true});assert.equal(f.photo(p),'preteenCatMaid');
+  const again=f.plan(p.states,{reconcile:true},p.order);assert.deepEqual(again,p);
+  const off=f.plan(p.states,{addonId:'maid'},p.order);assert.equal(off.states.preteenCatMaid,false);assert.equal(f.photo(off),'preteenCat');
+});
+
+test('imageless group versions inherit the selected age image instead of the generic Cat image',()=>{
+  const f=groupFixture();delete f.addons.find(a=>a.id==='preteenCat').avatar_image_id;
+  const p=f.plan({age11:true,cat:true});assert.equal(p.states.preteenCat,true);assert.equal(f.photo(p),'age11');
+});
+
+test('a deleted or empty age group cannot be satisfied by its image-only helper',()=>{
+  const f=groupFixture();f.raw.groups[0].addonIds=['preteenCat','preteenCatMaid'];
+  const p=f.plan({age12:true,cat:true,preteenCat:true});assert.equal(p.states.preteenCat,false);assert.equal(p.states.preteenCatMaid,false);
+  f.raw.groups=f.raw.groups.filter(g=>g.id!=='preteen');assert.equal(f.plan({age12:true,cat:true}).states.preteenCat,false);
+});
