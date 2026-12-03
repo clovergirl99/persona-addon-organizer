@@ -263,6 +263,7 @@ var UNGROUPED_KEY = "__ungrouped__";
 var CSS = `
   .pao-version-native-hidden{display:none!important}.pao-version-tree,.pao-version-add{margin-top:7px;border:1px solid var(--lumiverse-border);border-radius:7px;padding:6px 8px;color:var(--lumiverse-text);font-size:11px}.pao-version-tree>summary,.pao-version-add>summary{cursor:pointer;font-weight:600}.pao-version-tree-body,.pao-version-fields{display:flex;flex-direction:column;gap:7px;padding-top:8px}.pao-version-node{display:flex;flex-direction:column;gap:6px;padding:8px;border-left:3px solid var(--lumiverse-primary);border-radius:5px;background:var(--lumiverse-bg-elevated);min-width:0}.pao-version-heading{display:flex;gap:6px;align-items:center}.pao-version-heading>.pao-input{flex:1;min-width:0}.pao-version-heading>.pao-help{white-space:nowrap}.pao-version-thumb{width:32px;height:32px;object-fit:cover;border-radius:5px;flex:0 0 32px}.pao-version-file{max-width:100%;width:100%;font:inherit;color:inherit}.pao-version-node>.pao-select,.pao-version-fields>.pao-select{width:100%;max-width:100%;min-width:0}
 
+  .pao-bulk-groups{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0}
   .pao-group-options,.pao-variant-config{font-size:11px;color:var(--lumiverse-text);border:1px solid var(--lumiverse-border);border-radius:7px;padding:6px 8px}.pao-group-options summary,.pao-variant-config summary{cursor:pointer;font-weight:600}.pao-group-options-body,.pao-variant-fields{display:flex;flex-direction:column;gap:7px;padding-top:8px}.pao-option-label{display:flex;flex-direction:column;gap:4px;font-size:11px}.pao-avatar-tools{display:flex;flex-wrap:wrap;gap:5px}.pao-avatar-tools>.pao-select{flex:1 1 130px;max-width:100%}.pao-variant-hidden{display:none!important}.pao-variant-choice{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 12px;border:0;background:transparent;color:var(--lumiverse-text);font:inherit;font-size:12px;text-align:left;cursor:pointer}.pao-variant-choice[aria-pressed="true"]{background:var(--lumiverse-primary-015,var(--lumiverse-fill-subtle));color:var(--lumiverse-primary)}.pao-variant-choice:disabled{opacity:.5;cursor:default}.pao-variant-state{font-size:10px;color:var(--lumiverse-text-dim)}.pao-choice-status{padding:7px 10px;font-size:11px;color:var(--lumiverse-text-dim)}
 
   .pao-editor-tools{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--lumiverse-border);border-radius:10px;background:var(--lumiverse-fill-subtle);color:var(--lumiverse-text)}.pao-editor-title{font-size:12px;font-weight:700}.pao-help,.pao-status,.pao-empty{font-size:10.5px;line-height:1.4;color:var(--lumiverse-text-dim)}.pao-add-group{display:flex;gap:6px}.pao-input,.pao-select{min-width:0;border:1px solid var(--lumiverse-border);border-radius:6px;background:var(--lumiverse-bg);color:var(--lumiverse-text);font:inherit;font-size:11px;padding:6px 8px;outline:none}.pao-input{width:100%}.pao-input:focus,.pao-select:focus{border-color:var(--lumiverse-primary)}.pao-btn{border:1px solid var(--lumiverse-border);border-radius:6px;background:var(--lumiverse-bg-elevated);color:var(--lumiverse-text);font:inherit;font-size:10.5px;padding:5px 8px;cursor:pointer}.pao-btn:hover{border-color:var(--lumiverse-primary)}.pao-btn:disabled{opacity:.35;cursor:default}.pao-btn-primary{border-color:var(--lumiverse-primary);background:var(--lumiverse-primary);color:var(--lumiverse-primary-contrast,#fff)}.pao-btn-danger{color:var(--lumiverse-danger,#d66)}.pao-icon{width:25px;height:25px;padding:0}.pao-collapse{font-size:12px;flex:0 0 25px}.pao-bind-section{display:flex;flex-direction:column;gap:6px;margin-top:4px;padding-top:9px;border-top:1px solid var(--lumiverse-border)}.pao-profile-bind{display:flex;flex-direction:column;gap:6px;margin-top:4px;padding-top:9px;border-top:1px solid var(--lumiverse-border)}.pao-character-bind-row{display:flex;align-items:center;gap:7px;color:var(--lumiverse-text-dim);font-size:11px}.pao-character-bind-button{width:28px;height:28px;padding:0;flex:0 0 28px}.pao-character-select{flex:1}.pao-character-bind-label{max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pao-character-bind-button.pao-bound{border-color:var(--lumiverse-primary);color:var(--lumiverse-primary);background:var(--lumiverse-primary-015)}.pao-character-bind-label.pao-bound{color:var(--lumiverse-primary)}.pao-bind-title{font-size:11px;font-weight:700}.pao-bind-add{display:grid;grid-template-columns:minmax(110px,1fr) minmax(110px,1fr) auto;gap:6px}.pao-bind-rules{display:flex;flex-direction:column;gap:4px}.pao-bind-rule{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto;align-items:center;gap:6px;padding:5px 7px;border:1px solid var(--lumiverse-border);border-radius:7px;background:var(--lumiverse-bg)}.pao-bind-value{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px}.pao-bind-arrow{color:var(--lumiverse-text-dim)}.pao-group-heading{display:flex;align-items:center;gap:6px;padding:7px 9px;border-bottom:1px solid var(--lumiverse-border);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--lumiverse-primary)}.pao-group-heading .pao-input{font-weight:700;text-transform:none}.pao-group-heading-actions{display:flex;gap:3px;margin-left:auto}.pao-card-controls{display:flex;flex-direction:column;gap:6px;padding-top:7px;border-top:1px dashed var(--lumiverse-border)}.pao-card-row{display:grid;grid-template-columns:minmax(110px,1fr) auto;gap:6px;align-items:center}.pao-order{display:flex;gap:3px}.pao-rule-label{font-size:10px;color:var(--lumiverse-text-dim)}.pao-chips{display:flex;flex-wrap:wrap;gap:4px}.pao-chip{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--lumiverse-primary);border-radius:999px;color:var(--lumiverse-primary);font-size:10px;padding:3px 6px}.pao-chip button{border:0;background:none;color:inherit;padding:0;cursor:pointer}.pao-tag-add{display:flex;gap:5px}.pao-tag-add .pao-input{padding:5px 7px}.pao-native-section-hidden,.pao-collapsed-item{display:none!important}.pao-chat-group{width:100%;display:flex;align-items:center;gap:7px;padding:7px 10px 3px;border:0;border-top:1px solid var(--lumiverse-border);background:transparent;font:inherit;font-size:10px;font-weight:700;text-align:left;text-transform:uppercase;letter-spacing:.05em;color:var(--lumiverse-primary);cursor:pointer}.pao-chat-arrow{width:12px;text-align:center}
@@ -669,6 +670,23 @@ function setup(ctx) {
     details.append(summary, content); (container.querySelector('.pao-card-controls') || container).append(details);
   };
 
+  const renderGroupBulkControls = (container, personaId, controller) => {
+    const row = make('div', 'pao-bulk-groups');
+    for (const [label, collapse] of [['Expand all', false], ['Collapse all', true]]) {
+      const button = make('button', 'pao-btn', label); button.type = 'button';
+      button.setAttribute('aria-label', label + ' groups'); button.title = label + ' groups';
+      button.addEventListener('click', event => {
+        event.preventDefault(); event.stopPropagation();
+        mutateLayout(personaId, draft => {
+          draft.collapsedGroupIds = collapse ? [...draft.groups.map(group => group.id), '__ungrouped__'] : [];
+          if (!collapse) draft.collapsedCategoryIds = [];
+        }, collapse ? 'All groups collapsed' : 'All groups expanded');
+        controller.render();
+      });
+      row.append(button);
+    }
+    container.append(row);
+  };
   const renderExistingAddonVersions = (container, body, personaId, ids, controller) => {
     const layout = layoutFor(personaId);
     for (const id of ids) {
@@ -807,6 +825,7 @@ function setup(ctx) {
       const top = ctx.dom.inject(body, '<section class="pao-editor-tools"><div class="pao-editor-title">Add-on groups</div><div class="pao-help">Create and order groups here.</div><div class="pao-add-group"><input class="pao-input" placeholder="New group name"><button class="pao-btn pao-btn-primary" type="button">Add group</button></div><div class="pao-bind-section"><div class="pao-bind-title">Add-on tag auto-bind rules</div><div class="pao-help">Each binding is independent. Add as many character tag → add-on pairs as you need.</div><div class="pao-bind-add"><input class="pao-input pao-bind-tag" list="pao-character-tags" placeholder="Character tag"><select class="pao-select pao-bind-addon" aria-label="Add-on"></select><button class="pao-btn pao-bind-button" type="button">Add binding</button></div><div class="pao-bind-rules"></div></div><div class="pao-status">Ready</div></section>', "afterbegin");
       top.style.order = "-2000";
       wrappers.push(top);
+      renderGroupBulkControls(top.querySelector(".pao-editor-tools") || top, persona.id, controller);
       const manager = make("div", "pao-category-manager");
       manager.append(make("div", "pao-editor-title", "Categories"), make("div", "pao-help", "Put groups inside categories. The chat picker shows category filters and collapsible headings."));
       const createRow = make("div", "pao-category-create"), categoryInput = make("input", "pao-input"), addCategory = make("button", "pao-btn pao-btn-primary", "Add category");
@@ -1279,10 +1298,13 @@ function setup(ctx) {
       return;
     const activeChat = chatSnapshots.get(currentChatId()), binding = characterPersonaBindings[activeChat?.character_id];
     const preferredPersonaId = activeChat?.metadata?.active_persona_id || (typeof binding === "string" ? binding : binding?.personaId) || activePersonaId;
-    const scored = personas.map((persona) => {
-      const views = personaAddons(persona, globals), names = new Set(views.map((addon) => addon.label)), matches = labels.filter((label) => names.has(label)).length;
+    const scorePersona = persona => {
+      const views = personaAddons(persona, globals), names = new Set(views.map(addon => addon.label)), matches = labels.filter(label => names.has(label)).length;
       return { persona, views, matches, score: matches * 100 + (persona.id === preferredPersonaId ? 1 : 0) };
-    }).sort((a, b) => b.score - a.score)[0];
+    };
+    const preferred = personas.find(persona => persona.id === preferredPersonaId);
+    const preferredScore = preferred ? scorePersona(preferred) : null;
+    const scored = preferredScore?.matches === labels.length ? preferredScore : personas.map(scorePersona).sort((a,b) => b.score - a.score)[0];
     if (!scored || scored.matches === 0)
       return;
     loadChatSnapshot();
@@ -1302,8 +1324,8 @@ function setup(ctx) {
     let choiceBusy = false, choiceStatus = "", disposed = false;
     const runChoice = action => {
       if (choiceBusy || disposed || destroyed) return;
-      choiceBusy = true; choiceStatus = "Saving choice…"; controller.render();
-      chooseAddon(scored.persona.id, action).then(() => { choiceStatus = ""; }).catch(error => { choiceStatus = error.message; }).finally(() => { choiceBusy = false; if (popover.isConnected) controller.render(); });
+      choiceBusy = true; choiceStatus = "Saving choice…"; controller.syncStatus();
+      chooseAddon(scored.persona.id, action).then(() => { choiceStatus = ""; }).catch(error => { choiceStatus = error.message; }).finally(() => { choiceBusy = false; controller.syncStatus(); queueScan(); });
     };
     const interceptChoice = event => {
       const pair = pairs.find(item => item.button === event.target || item.button.contains(event.target));
@@ -1316,7 +1338,16 @@ function setup(ctx) {
       runChoice(rule ? { family: rule.family } : { addonId: pair.addon.id });
     };
     popover.addEventListener("click", interceptChoice, true);
-    const controller = { signature, wrappers, nativeButtons: buttons, render() {
+    const controller = { signature, wrappers, nativeButtons: buttons, syncStatus() {
+      if (disposed || destroyed || !popover.isConnected || chatControllers.get(popover) !== controller) return;
+      let status = popover.querySelector('.pao-choice-status');
+      if (!status && choiceStatus) {
+        const host = ctx.dom.inject(popover, '<div class="pao-choice-status" role="status"></div>', 'beforeend');
+        host.style.order = '2'; wrappers.push(host); status = host.querySelector('.pao-choice-status') || host;
+      }
+      if (status) { if (status.textContent !== choiceStatus) status.textContent = choiceStatus; status.hidden = !choiceStatus; }
+      for (const button of popover.querySelectorAll('.pao-variant-choice')) button.disabled = choiceBusy || button.dataset.paoUnavailable === 'true';
+    }, render() {
       // A save can finish after a scan replaced this controller. Never let its
       // completion recreate headings that the new controller already owns.
       if (disposed || destroyed || !popover.isConnected || chatControllers.get(popover) !== controller) return;
@@ -1344,6 +1375,7 @@ function setup(ctx) {
         button.querySelector(".pao-variant-label").textContent = family.name;
         button.querySelector(".pao-variant-state").textContent = !match ? active ? "Waiting for age" : "Choose age first" : active ? "On" : "Off";
         button.setAttribute("aria-pressed", String(active && !!match));
+        button.dataset.paoUnavailable = String(!match && !active);
         button.disabled = choiceBusy || (!match && !active);
         button.title = match ? "Uses " + (scored.views.find(addon => addon.id === match)?.label || family.name) : "Choose one matching age or context first";
         button.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); runChoice({ family: family.key }); });
@@ -1361,6 +1393,9 @@ function setup(ctx) {
         button.classList.add("pao-category-hidden");
         button.classList.toggle("pao-chat-addon-nested", currentLayout.categories.length > 0);
       }
+      const bulkHost = ctx.dom.inject(popover, '<div class="pao-chat-bulk"></div>', 'beforeend');
+      bulkHost.style.order = '1'; wrappers.push(bulkHost);
+      renderGroupBulkControls(bulkHost.querySelector('.pao-chat-bulk') || bulkHost, scored.persona.id, controller);
       if (currentLayout.categories.length) {
         const filtersHost = ctx.dom.inject(popover, '<div class="pao-category-filters" role="group" aria-label="Filter add-ons by category"></div>', "beforeend");
         const filters = filtersHost.querySelector(".pao-category-filters") || filtersHost;
@@ -1486,7 +1521,7 @@ function setup(ctx) {
       requestAnimationFrame(scan);
     }
   };
-  async function resolveChatContext() {
+  async function resolveChatContext(includeCharacter = false) {
     const chatId = currentChatId();
     if (!chatId)
       return null;
@@ -1506,7 +1541,7 @@ function setup(ctx) {
     let persona = personas.find((item) => item.id === personaId);
     if (!persona)
       persona = await fetchJson(`/api/v1/personas/${personaId}`);
-    const character = chat.character_id ? await fetchJson(`/api/v1/characters/${chat.character_id}`).catch(() => null) : null;
+    const character = includeCharacter && chat.character_id ? await fetchJson(`/api/v1/characters/${chat.character_id}`).catch(() => null) : null;
     const binding = characterPersonaBindings[chat.character_id];
     const boundStates = binding?.personaId === persona.id ? binding.addonStates || {} : {};
     return { chat, persona, character, addons: personaAddons(persona, globals).map(addon => ({ ...addon, enabled: boundStates[addon.id] ?? addon.enabled })) };
@@ -1515,7 +1550,7 @@ function setup(ctx) {
     if (automationBusy || destroyed || choicePending || versionEditing) return;
     automationBusy = true;
     try {
-      const context = await resolveChatContext();
+      const context = await resolveChatContext(true);
       if (!context || destroyed || currentChatId() !== context.chat.id || choicePending) return;
       const { chat, persona, addons } = context, metadata = chat.metadata || {};
       const layout = normalizeLayout(settings.personas[persona.id], addons.map(addon => addon.id));

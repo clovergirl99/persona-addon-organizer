@@ -78,7 +78,7 @@ async function harness({ catAvatar = true, bound = false } = {}) {
   const globals = [{ id: 'catTeen', label: 'catTeen', content: 'teen cat' }];
   let settings = { version: 1, personas: { p: rawLayout() } }, failPatch = false, nextRead = false, heldRead;
   const chats = { 'chat-1': { id: 'chat-1', character_id: 'c', metadata: { custom_note: 'untouched', active_persona_id: 'p', persona_addon_states: { p: bound ? {} : { adult25: true }, other: { keep: true } }, persona_addon_toggle_order: { p: ['adult25'] } } }, 'chat-2': { id: 'chat-2', metadata: { active_persona_id: 'p' } } };
-  const writes = [], avatars = [], response = value => ({ ok: true, json: async () => structuredClone(value) });
+  const writes = [], avatars = [], requests = [], response = value => ({ ok: true, json: async () => structuredClone(value) });
   const editor = document.getElementById('editor'), popover = document.getElementById('popover');
   for (const id of ids) {
     const card = document.createElement('div'); card.className = id === 'catTeen' ? '_addonCardGlobal_test' : '_addonCard_test';
@@ -93,6 +93,7 @@ async function harness({ catAvatar = true, bound = false } = {}) {
   }, ui: { showConfirm: async () => ({ confirmed: true }) } };
   const context = { ctx, document, window, console, structuredClone, FormData, Blob, requestAnimationFrame: () => {}, CustomEvent: window.CustomEvent,
     fetch: async (url, init = {}) => {
+      requests.push({url,method:init.method || 'GET'});
       if (url.includes('personaAddonOrganizer')) { if (init.method === 'PUT') settings = JSON.parse(init.body).value; return response({ value: settings }); }
       if (url.includes('/settings/activePersonaId')) return response({ value: 'p' });
       if (url.includes('/settings/characterPersonaBindings')) return response({ value: bound ? { c: { personaId: 'p', addonStates: { adult25: true } } } : {} });
@@ -121,7 +122,7 @@ async function harness({ catAvatar = true, bound = false } = {}) {
   const code = source.replace('  const observer = new MutationObserver(queueScan);', '  globalThis.api = {refreshData,mountEditor,mountChatPopover,chooseAddon,bindGroupAvatar,clearGroupAvatar,applyTagAutomation,waitForNativeDraft,layoutFor,mutateLayout,choicesSettled:()=>choiceChain,saved:()=>saveChain}; return;\n  const observer = new MutationObserver(queueScan);').replace(/export\s*\{\s*setup\s*\};?\s*$/, '');
   runInNewContext(code + '\nsetup(ctx);', context); await context.api.refreshData(); await new Promise(resolve => setImmediate(resolve));
   const avatar = () => { const rows = [...persona.metadata.addons, ...persona.metadata.attached_global_addons], m = chats['chat-1'].metadata; for (const id of [...m.persona_addon_toggle_order.p].reverse()) { const row = rows.find(a => a.id === id); if (row?.avatar_image_id && m.persona_addon_states.p[id]) return row.avatar_image_id; } return null; };
-  return { api: context.api, document, window, editor, popover, writes, avatars, chats, avatar, persona: () => structuredClone(persona), settings: () => structuredClone(settings),
+  return { api: context.api, document, window, editor, popover, writes, avatars, requests, chats, avatar, persona: () => structuredClone(persona), settings: () => structuredClone(settings),
     setAvatar(id, image) { persona.metadata.addons.find(a => a.id === id).avatar_image_id = image; },
     setDefaultEnabled(id, enabled) { [...persona.metadata.addons, ...persona.metadata.attached_global_addons].find(a => a.id === id).enabled = enabled; }, fail() { failPatch = true; },
     hold() { nextRead = true; }, held: () => !!heldRead, release() { heldRead?.(); }, switchChat(id) { document.querySelector('[data-spindle-mount]').dataset.spindleScope = 'chat:' + id + ':composer'; } };
@@ -255,4 +256,26 @@ test('a native row replacement rebinds the picker even when IDs and labels stay 
   h.api.mountChatPopover(h.popover);
   assert.ok(Number(replacement.style.order) >= 100);
   assert.equal(h.popover.querySelectorAll('.pao-chat-group').length, count);
+});
+
+
+test('manual selections use one fresh chat read and one save without fetching character data', async () => {
+  const h=await harness(); const start=h.requests.length;
+  await h.api.chooseAddon('p',{family:'Cat demihuman'});
+  const requests=h.requests.slice(start);
+  assert.equal(requests.filter(r=>r.url==='/api/v1/characters/c').length,0);
+  assert.equal(requests.filter(r=>r.url.startsWith('/api/v1/chats/')&&r.method==='GET').length,1);
+  assert.equal(requests.filter(r=>r.method==='PATCH').length,1);
+});
+
+test('pending clicks update feedback without rebuilding category or group headings', async () => {
+  const h=await harness(); await h.api.chooseAddon('p',{family:'Cat demihuman'}); h.api.mountChatPopover(h.popover);
+  const heading=h.popover.querySelector('.pao-chat-group');
+  h.hold(); h.popover.querySelector('.pao-variant-choice').dispatchEvent(new h.window.Event('click',{bubbles:true}));
+  for(let n=0;!h.held()&&n<100;n++) await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(h.held(),'selection began its fresh read');
+  assert.equal(h.popover.querySelector('.pao-chat-group'),heading);
+  assert.match(h.popover.querySelector('.pao-choice-status').textContent,/Saving choice/);
+  h.release(); await h.api.choicesSettled(); await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.popover.querySelector('.pao-chat-group'),heading);
 });

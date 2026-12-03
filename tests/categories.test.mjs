@@ -147,3 +147,27 @@ test('new groups use the chosen category and category order is reflected in tool
 export { harness };
 
 
+
+
+test('collapse and expand all groups work in the picker and persist without changing add-ons', async () => {
+  const h=await harness(); h.api.mountChatPopover(h.popover);
+  h.click(h.popover.querySelector('[aria-label="Collapse all groups"]'));
+  assert.deepEqual(h.shown(),[]);
+  assert.equal(h.popover.querySelectorAll('.pao-chat-group[aria-expanded="false"]').length,5);
+  await h.api.saved(); await h.api.refreshData();h.api.mountChatPopover(h.popover);
+  assert.deepEqual(h.shown(),[]);
+  h.click(h.popover.querySelector('[aria-label="Expand all groups"]'));
+  assert.deepEqual(h.shown(),['a','b','c','d','e']);
+  assert.deepEqual(structuredClone(h.api.layoutFor('p').collapsedGroupIds),[]);
+});
+
+test('editor bulk controls include Ungrouped and retain memberships and tag bindings', async () => {
+  const h=await harness();h.api.mountEditor(h.editor);const before=structuredClone(h.api.layoutFor('p'));
+  h.click(h.editor.querySelector('[aria-label="Collapse all groups"]'));
+  assert.equal(h.editor.querySelectorAll('[class*="_addonCard_"].pao-collapsed-item').length,5);
+  assert.ok(h.api.layoutFor('p').collapsedGroupIds.includes('__ungrouped__'));
+  h.click(h.editor.querySelector('[aria-label="Expand all groups"]'));
+  assert.equal(h.editor.querySelectorAll('[class*="_addonCard_"].pao-collapsed-item').length,0);
+  assert.deepEqual(structuredClone(h.api.layoutFor('p').groups),before.groups);
+  assert.deepEqual(structuredClone(h.api.layoutFor('p').tagRules),before.tagRules);
+});
