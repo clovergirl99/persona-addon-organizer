@@ -188,8 +188,11 @@ test('a category with only direct add-ons renders and collapses independently of
   const config=withDirect();config.personas.p.addonCategories.e='appearance';config.personas.p.groups=config.personas.p.groups.filter(g=>g.id!=='clothes');config.personas.p.addonCategories.c='appearance';
   const h=await harness(config);h.api.mountChatPopover(h.popover);h.click(h.chip('Appearance'));assert.deepEqual(h.shown(),['c','e']);
   assert.equal(h.popover.querySelectorAll('.pao-chat-group').length,0);
-  h.click(h.popover.querySelector('.pao-chat-category'));assert.deepEqual(h.shown(),[]);
-  h.click(h.popover.querySelector('.pao-chat-category'));assert.deepEqual(h.shown(),['c','e']);
+  assert.equal(h.popover.querySelectorAll('.pao-chat-category').length,0);
+  h.click(h.chip('All'));
+  const heading=()=>[...h.popover.querySelectorAll('.pao-chat-category')].find(button=>button.textContent.includes('Appearance'));
+  h.click(heading());assert.deepEqual(h.shown(),['a','b','d']);
+  h.click(heading());assert.deepEqual(h.shown(),['a','b','c','d','e']);
 });
 
 test('editor moves an add-on directly into a category and saves its placement',async()=>{
@@ -221,4 +224,31 @@ test('reordering direct category rows retains ungrouped add-ons in other categor
   const h=await harness(config);h.api.mountEditor(h.editor);h.click(h.editor.querySelector('[data-pao-addon-id="e"] .pao-up'));
   assert.deepEqual(structuredClone(h.api.layoutFor('p').ungroupedOrder),['e','b','c','d','a']);
   assert.equal(new Set(h.api.layoutFor('p').ungroupedOrder).size,5);
+});
+
+
+test('direct category headings collapse their editor cards and remember the state',async()=>{
+  const h=await harness(withDirect());h.api.mountEditor(h.editor);
+  const toggle=()=>h.editor.querySelector('[aria-label="Toggle category Main"]');
+  assert.equal(toggle().getAttribute('aria-expanded'),'true');h.click(toggle());
+  assert.equal(toggle().getAttribute('aria-expanded'),'false');
+  assert.equal(h.editor.querySelector('[data-pao-addon-id="e"]').classList.contains('pao-collapsed-item'),true);
+  assert.equal(h.editor.querySelector('[data-pao-addon-id="a"]').classList.contains('pao-collapsed-item'),false);
+  await h.api.saved();assert.ok(h.server().personas.p.collapsedCategoryIds.includes('main'));
+  await h.api.refreshData();h.api.mountEditor(h.editor);assert.equal(toggle().getAttribute('aria-expanded'),'false');
+  h.click(toggle());assert.equal(toggle().getAttribute('aria-expanded'),'true');
+  assert.equal(h.editor.querySelector('[data-pao-addon-id="e"]').classList.contains('pao-collapsed-item'),false);
+  h.click(toggle());h.click(h.editor.querySelector('[aria-label="Expand all groups"]'));
+  assert.equal(toggle().getAttribute('aria-expanded'),'true');
+});
+
+
+test('selecting a category hides its repeated heading and reveals previously collapsed content',async()=>{
+  const config=withDirect();config.personas.p.collapsedCategoryIds=['main'];
+  const h=await harness(config);h.api.mountChatPopover(h.popover);
+  assert.equal(h.popover.querySelectorAll('.pao-chat-category').length,3);
+  h.click(h.chip('Main'));assert.equal(h.popover.querySelectorAll('.pao-chat-category').length,0);
+  assert.deepEqual(h.shown(),['a','b','e']);
+  h.click(h.chip('All'));assert.equal(h.popover.querySelectorAll('.pao-chat-category').length,3);
+  assert.deepEqual(h.shown(),['c','d']);
 });
