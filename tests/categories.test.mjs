@@ -171,3 +171,54 @@ test('editor bulk controls include Ungrouped and retain memberships and tag bind
   assert.deepEqual(structuredClone(h.api.layoutFor('p').groups),before.groups);
   assert.deepEqual(structuredClone(h.api.layoutFor('p').tagRules),before.tagRules);
 });
+
+
+const withDirect = () => { const settings=base();settings.personas.p.addonCategories={e:'main'};return settings; };
+
+test('direct category add-ons appear under their category without an extra group heading',async()=>{
+  const h=await harness(withDirect());h.api.mountChatPopover(h.popover);
+  assert.equal(h.chip('Main').textContent,'Main (3)');assert.equal(h.popover.querySelectorAll('.pao-chat-group').length,4);
+  h.click(h.chip('Main'));assert.deepEqual(h.shown(),['a','b','e']);
+  assert.equal(h.popover.querySelector('[data-addon="e"]').classList.contains('pao-chat-addon-nested'),false);
+  h.click(h.chip('Appearance'));assert.deepEqual(h.shown(),['c']);
+  h.click(h.chip('Uncategorized'));assert.deepEqual(h.shown(),['d']);
+});
+
+test('a category with only direct add-ons renders and collapses independently of groups',async()=>{
+  const config=withDirect();config.personas.p.addonCategories.e='appearance';config.personas.p.groups=config.personas.p.groups.filter(g=>g.id!=='clothes');config.personas.p.addonCategories.c='appearance';
+  const h=await harness(config);h.api.mountChatPopover(h.popover);h.click(h.chip('Appearance'));assert.deepEqual(h.shown(),['c','e']);
+  assert.equal(h.popover.querySelectorAll('.pao-chat-group').length,0);
+  h.click(h.popover.querySelector('.pao-chat-category'));assert.deepEqual(h.shown(),[]);
+  h.click(h.popover.querySelector('.pao-chat-category'));assert.deepEqual(h.shown(),['c','e']);
+});
+
+test('editor moves an add-on directly into a category and saves its placement',async()=>{
+  const h=await harness();h.api.mountEditor(h.editor);
+  const card=()=>h.editor.querySelector('[data-pao-addon-id="a"]');
+  h.change(card().querySelector('.pao-addon-category'),'appearance');await h.api.saved();
+  assert.equal(h.api.layoutFor('p').addonCategories.a,'appearance');assert.equal(h.api.layoutFor('p').groups[0].addonIds.includes('a'),false);
+  assert.equal(card().querySelector('.pao-group-select').value,'');
+  await h.api.refreshData();h.api.mountChatPopover(h.popover);h.click(h.chip('Appearance'));assert.deepEqual(h.shown(),['a','c']);
+  assert.equal(h.editor.querySelectorAll('[data-pao-addon-id="a"]').length,1);
+});
+
+test('moving a direct add-on into a group clears its direct category and No group retains that group category',async()=>{
+  const h=await harness(withDirect());h.api.mountEditor(h.editor);const card=()=>h.editor.querySelector('[data-pao-addon-id="e"]');
+  h.change(card().querySelector('.pao-group-select'),'clothes');
+  assert.equal(h.api.layoutFor('p').addonCategories.e,undefined);assert.ok(h.api.layoutFor('p').groups.find(g=>g.id==='clothes').addonIds.includes('e'));
+  h.change(card().querySelector('.pao-group-select'),'');
+  assert.equal(h.api.layoutFor('p').addonCategories.e,'appearance');assert.equal(card().querySelector('.pao-addon-category').value,'appearance');
+});
+
+test('deleting a category retains its direct add-ons under Uncategorized',async()=>{
+  const h=await harness(withDirect());h.api.mutateLayout('p',draft=>{draft.categories=draft.categories.filter(c=>c.id!=='main');},'Delete category');
+  assert.equal(h.api.layoutFor('p').addonCategories.e,undefined);assert.ok(h.api.layoutFor('p').ungroupedOrder.includes('e'));
+  h.api.mountChatPopover(h.popover);h.click(h.chip('Uncategorized'));assert.ok(h.shown().includes('e'));
+});
+
+test('reordering direct category rows retains ungrouped add-ons in other categories',async()=>{
+  const config=withDirect();config.personas.p.groups=[];config.personas.p.ungroupedOrder=['a','b','c','d','e'];config.personas.p.addonCategories={a:'main',c:'appearance',e:'main'};
+  const h=await harness(config);h.api.mountEditor(h.editor);h.click(h.editor.querySelector('[data-pao-addon-id="e"] .pao-up'));
+  assert.deepEqual(structuredClone(h.api.layoutFor('p').ungroupedOrder),['e','b','c','d','a']);
+  assert.equal(new Set(h.api.layoutFor('p').ungroupedOrder).size,5);
+});

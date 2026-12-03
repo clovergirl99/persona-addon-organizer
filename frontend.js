@@ -61,6 +61,7 @@ function normalizeLayout(value, addonIds) {
     if (!claimed.has(addonId) && !ungroupedOrder.includes(addonId))
       ungroupedOrder.push(addonId);
   }
+  const addonCategories = Object.fromEntries(Object.entries(raw.addonCategories && typeof raw.addonCategories === 'object' ? raw.addonCategories : {}).filter(([id, category]) => known.has(id) && !claimed.has(id) && categoryIds.has(category)));
   const tagRules = {};
   if (raw.tagRules && typeof raw.tagRules === "object") {
     for (const [addonId, tags] of Object.entries(raw.tagRules)) {
@@ -86,13 +87,13 @@ function normalizeLayout(value, addonIds) {
       }
     }
   }
-  return { categories, groups, ungroupedOrder, tagRules, collapsedGroupIds, collapsedCategoryIds, variants };
+  return { categories, groups, ungroupedOrder, addonCategories, tagRules, collapsedGroupIds, collapsedCategoryIds, variants };
 }
 function categorySections(layout) {
-  const sections = layout.categories.map(category => ({ ...category, groups: layout.groups.filter(group => group.categoryId === category.id) }));
-  sections.push({ id: "__uncategorized__", name: "Uncategorized", groups: [
+  const sections = layout.categories.map(category => ({ ...category, directIds: layout.ungroupedOrder.filter(id => layout.addonCategories?.[id] === category.id), groups: layout.groups.filter(group => group.categoryId === category.id) }));
+  sections.push({ id: "__uncategorized__", name: "Uncategorized", directIds: [], groups: [
     ...layout.groups.filter(group => !group.categoryId),
-    { id: "__ungrouped__", name: "Ungrouped", addonIds: layout.ungroupedOrder }
+    { id: "__ungrouped__", name: "Ungrouped", addonIds: layout.ungroupedOrder.filter(id => !layout.addonCategories?.[id]) }
   ] });
   return sections;
 }
@@ -263,6 +264,7 @@ var UNGROUPED_KEY = "__ungrouped__";
 var CSS = `
   .pao-version-native-hidden{display:none!important}.pao-version-tree,.pao-version-add{margin-top:7px;border:1px solid var(--lumiverse-border);border-radius:7px;padding:6px 8px;color:var(--lumiverse-text);font-size:11px}.pao-version-tree>summary,.pao-version-add>summary{cursor:pointer;font-weight:600}.pao-version-tree-body,.pao-version-fields{display:flex;flex-direction:column;gap:7px;padding-top:8px}.pao-version-node{display:flex;flex-direction:column;gap:6px;padding:8px;border-left:3px solid var(--lumiverse-primary);border-radius:5px;background:var(--lumiverse-bg-elevated);min-width:0}.pao-version-heading{display:flex;gap:6px;align-items:center}.pao-version-heading>.pao-input{flex:1;min-width:0}.pao-version-heading>.pao-help{white-space:nowrap}.pao-version-thumb{width:32px;height:32px;object-fit:cover;border-radius:5px;flex:0 0 32px}.pao-version-file{max-width:100%;width:100%;font:inherit;color:inherit}.pao-version-node>.pao-select,.pao-version-fields>.pao-select{width:100%;max-width:100%;min-width:0}
 
+  .pao-direct-category-heading{padding:8px 10px;font-size:11px;font-weight:700;color:var(--lumiverse-primary);border-bottom:1px solid var(--lumiverse-border)}.pao-addon-category{width:100%}
   .pao-bulk-groups{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0}
   .pao-group-options,.pao-variant-config{font-size:11px;color:var(--lumiverse-text);border:1px solid var(--lumiverse-border);border-radius:7px;padding:6px 8px}.pao-group-options summary,.pao-variant-config summary{cursor:pointer;font-weight:600}.pao-group-options-body,.pao-variant-fields{display:flex;flex-direction:column;gap:7px;padding-top:8px}.pao-option-label{display:flex;flex-direction:column;gap:4px;font-size:11px}.pao-avatar-tools{display:flex;flex-wrap:wrap;gap:5px}.pao-avatar-tools>.pao-select{flex:1 1 130px;max-width:100%}.pao-variant-hidden{display:none!important}.pao-variant-choice{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 12px;border:0;background:transparent;color:var(--lumiverse-text);font:inherit;font-size:12px;text-align:left;cursor:pointer}.pao-variant-choice[aria-pressed="true"]{background:var(--lumiverse-primary-015,var(--lumiverse-fill-subtle));color:var(--lumiverse-primary)}.pao-variant-choice:disabled{opacity:.5;cursor:default}.pao-variant-state{font-size:10px;color:var(--lumiverse-text-dim)}.pao-choice-status{padding:7px 10px;font-size:11px;color:var(--lumiverse-text-dim)}
 
@@ -585,7 +587,7 @@ function setup(ctx) {
     saveSettings(message);
   };
   const addonPath = (personaId, id) => {
-    const layout = layoutFor(personaId), addon = addonsFor(personaId).find(addon => addon.id === id), group = layout.groups.find(group => group.addonIds.includes(id)), category = layout.categories.find(item => item.id === group?.categoryId);
+    const layout = layoutFor(personaId), addon = addonsFor(personaId).find(addon => addon.id === id), group = layout.groups.find(group => group.addonIds.includes(id)), category = layout.categories.find(item => item.id === (group?.categoryId || layout.addonCategories[id]));
     return [category?.name, group?.name, layout.variants[id]?.name || addon?.label || 'Missing add-on'].filter(Boolean).join(' / ');
   };
   const versionTriggerOptions = (select, personaId, exclude = []) => {
@@ -827,7 +829,7 @@ function setup(ctx) {
       wrappers.push(top);
       renderGroupBulkControls(top.querySelector(".pao-editor-tools") || top, persona.id, controller);
       const manager = make("div", "pao-category-manager");
-      manager.append(make("div", "pao-editor-title", "Categories"), make("div", "pao-help", "Put groups inside categories. The chat picker shows category filters and collapsible headings."));
+      manager.append(make("div", "pao-editor-title", "Categories"), make("div", "pao-help", "Put groups or individual add-ons inside categories. The chat picker shows category filters and collapsible headings."));
       const createRow = make("div", "pao-category-create"), categoryInput = make("input", "pao-input"), addCategory = make("button", "pao-btn pao-btn-primary", "Add category");
       categoryInput.placeholder = "New category name";
       categoryInput.setAttribute("aria-label", "New category name");
@@ -960,9 +962,15 @@ function setup(ctx) {
         if (child.matches('[class*="_sectionAddRow_"]'))
           child.style.order = "9000";
       }
-      const sections = [...layout.groups.map((group) => ({ id: group.id, collapseKey: group.id, name: group.name, ids: group.addonIds, categoryId: group.categoryId })), { id: "", collapseKey: UNGROUPED_KEY, name: "Ungrouped", ids: layout.ungroupedOrder }];
+      const sections = [...layout.groups.map((group) => ({ id: group.id, collapseKey: group.id, name: group.name, ids: group.addonIds, categoryId: group.categoryId })), ...layout.categories.map(category => ({ id: '', direct: true, categoryId: category.id, name: category.name, ids: layout.ungroupedOrder.filter(id => layout.addonCategories[id] === category.id) })).filter(section => section.ids.length), { id: "", collapseKey: UNGROUPED_KEY, name: "Ungrouped", ids: layout.ungroupedOrder.filter(id => !layout.addonCategories[id]) }];
       sections.forEach((section, sectionIndex) => {
-        const collapsed = layout.collapsedGroupIds.includes(section.collapseKey), heading = ctx.dom.inject(body, '<div class="pao-group-heading"><button class="pao-btn pao-icon pao-collapse" type="button" aria-label="Toggle group"></button><input class="pao-input" aria-label="Group name"><span class="pao-group-heading-actions"><button class="pao-btn pao-icon pao-up" type="button">↑</button><button class="pao-btn pao-icon pao-down" type="button">↓</button><button class="pao-btn pao-btn-danger pao-delete" type="button">Delete</button></span></div>', "beforeend");
+        const collapsed = !section.direct && layout.collapsedGroupIds.includes(section.collapseKey);
+        if (section.direct) {
+          const heading = ctx.dom.inject(body, '<div class="pao-direct-category-heading"></div>', 'beforeend');
+          (heading.querySelector('.pao-direct-category-heading') || heading).textContent = section.name;
+          heading.style.order = String(-1500 + sectionIndex * 100); wrappers.push(heading);
+        } else {
+        const heading = ctx.dom.inject(body, '<div class="pao-group-heading"><button class="pao-btn pao-icon pao-collapse" type="button" aria-label="Toggle group"></button><input class="pao-input" aria-label="Group name"><span class="pao-group-heading-actions"><button class="pao-btn pao-icon pao-up" type="button">↑</button><button class="pao-btn pao-icon pao-down" type="button">↓</button><button class="pao-btn pao-btn-danger pao-delete" type="button">Delete</button></span></div>', "beforeend");
         heading.style.order = String(-1500 + sectionIndex * 100);
         wrappers.push(heading);
         const collapse = heading.querySelector(".pao-collapse"), nameInput = heading.querySelector(".pao-input"), up = heading.querySelector(".pao-up"), down = heading.querySelector(".pao-down"), remove = heading.querySelector(".pao-delete");
@@ -1016,18 +1024,20 @@ function setup(ctx) {
           controller.render();
         });
         remove.addEventListener("click", () => {
-          ctx.ui.showConfirm({ title: `Delete ${section.name}?`, message: "Its add-ons will move to Ungrouped and keep their trigger tags.", variant: "danger", confirmLabel: "Delete group", cancelLabel: "Cancel" }).then(({ confirmed }) => {
+          ctx.ui.showConfirm({ title: `Delete ${section.name}?`, message: "Its add-ons will keep their category and trigger tags.", variant: "danger", confirmLabel: "Delete group", cancelLabel: "Cancel" }).then(({ confirmed }) => {
             if (!confirmed)
               return;
             mutateLayout(persona.id, (draft) => {
               const group = draft.groups.find((item) => item.id === section.id);
               draft.ungroupedOrder.push(...group?.addonIds ?? []);
+              if (group?.categoryId) for (const member of group.addonIds) draft.addonCategories[member] = group.categoryId;
               draft.groups = draft.groups.filter((item) => item.id !== section.id);
             }, "Group deleted");
             controller.render();
           });
         });
         if (section.id) renderGroupOptions(body, persona.id, layout.groups.find(group => group.id === section.id), -1499 + sectionIndex * 100, controller, wrappers);
+        }
         section.ids.forEach((id, addonIndex) => {
           const pair = byId.get(id);
           if (!pair)
@@ -1038,7 +1048,7 @@ function setup(ctx) {
           pair.card.classList.toggle("pao-collapsed-item", collapsed);
           const controls = ctx.dom.inject(pair.card, '<div class="pao-card-controls"><div class="pao-card-row"><select class="pao-select pao-group-select" aria-label="Add-on group"></select><span class="pao-order"><button class="pao-btn pao-icon pao-up" type="button">↑</button><button class="pao-btn pao-icon pao-down" type="button">↓</button></span></div><div class="pao-rule-label">Activate for any of these character tags:</div><div class="pao-chips"></div><div class="pao-tag-add"><input class="pao-input" list="pao-character-tags" placeholder="Add another trigger tag"><button class="pao-btn" type="button">Add</button></div></div>', "beforeend");
           wrappers.push(controls);
-          const select = controls.querySelector(".pao-group-select"), none = make("option", "", "Ungrouped");
+          const select = controls.querySelector(".pao-group-select"), none = make("option", "", "No group");
           none.value = "";
           select.append(none);
           for (const group of layout.groups) {
@@ -1047,16 +1057,32 @@ function setup(ctx) {
             select.append(option);
           }
           select.value = section.id;
+          if (layout.categories.length) {
+            const categorySelect = make('select', 'pao-select pao-addon-category'); categorySelect.setAttribute('aria-label', 'Add-on category');
+            categorySelect.title = 'Choose a category to place this add-on directly in it, without a group.';
+            for (const category of [{ id:'', name:'Uncategorized' }, ...layout.categories]) { const option = make('option','',category.name); option.value = category.id; categorySelect.append(option); }
+            categorySelect.value = section.categoryId || layout.addonCategories[id] || '';
+            categorySelect.addEventListener('change', () => {
+              mutateLayout(persona.id, draft => {
+                draft.groups.forEach(group => { group.addonIds = group.addonIds.filter(member => member !== id); });
+                if (!draft.ungroupedOrder.includes(id)) draft.ungroupedOrder.push(id);
+                if (categorySelect.value) draft.addonCategories[id] = categorySelect.value; else delete draft.addonCategories[id];
+              }, 'Add-on category saved'); controller.render();
+            });
+            controls.querySelector('.pao-card-row').after(categorySelect);
+          }
           select.addEventListener("change", () => {
             mutateLayout(persona.id, (draft) => {
               draft.groups.forEach((group) => {
                 group.addonIds = group.addonIds.filter((item) => item !== id);
               });
               draft.ungroupedOrder = draft.ungroupedOrder.filter((item) => item !== id);
-              if (select.value)
-                draft.groups.find((group) => group.id === select.value)?.addonIds.push(id);
-              else
+              delete draft.addonCategories[id];
+              if (select.value) draft.groups.find(group => group.id === select.value)?.addonIds.push(id);
+              else {
                 draft.ungroupedOrder.push(id);
+                if (section.categoryId) draft.addonCategories[id] = section.categoryId;
+              }
             }, "Add-on moved");
             const group = layoutFor(persona.id).groups.find(item => item.id === select.value), addon = addonsFor(persona.id).find(item => item.id === id);
             if (group?.avatar && !addon?.avatar_image_id) {
@@ -1083,7 +1109,7 @@ function setup(ctx) {
               if (section.id)
                 draft.groups.find((group) => group.id === section.id).addonIds = moveItem(section.ids, id, -1);
               else
-                draft.ungroupedOrder = moveItem(section.ids, id, -1);
+                { const reordered = moveItem(section.ids, id, -1).slice(); draft.ungroupedOrder = draft.ungroupedOrder.map(member => section.ids.includes(member) ? reordered.shift() : member); }
             }, "Add-on order saved");
             controller.render();
           });
@@ -1092,7 +1118,7 @@ function setup(ctx) {
               if (section.id)
                 draft.groups.find((group) => group.id === section.id).addonIds = moveItem(section.ids, id, 1);
               else
-                draft.ungroupedOrder = moveItem(section.ids, id, 1);
+                { const reordered = moveItem(section.ids, id, 1).slice(); draft.ungroupedOrder = draft.ungroupedOrder.map(member => section.ids.includes(member) ? reordered.shift() : member); }
             }, "Add-on order saved");
             controller.render();
           });
@@ -1312,7 +1338,7 @@ function setup(ctx) {
     for (const addon of scored.views)
       labelQueues.set(addon.label, [...labelQueues.get(addon.label) ?? [], addon]);
     const pairs = buttons.map((button) => ({ button, addon: labelQueues.get(addonLabelFromChatButton(button))?.shift() })).filter((pair) => !!pair.addon);
-    const signature = `${scored.persona.id}|${pairs.map((pair) => pair.addon.id).join("|")}|${JSON.stringify(layout.groups)}|${JSON.stringify(layout.categories)}|${layout.collapsedCategoryIds.join(",")}|${layout.ungroupedOrder.join(",")}|${layout.collapsedGroupIds.join(",")}|${JSON.stringify(layout.variants)}|${JSON.stringify(chatSnapshots.get(currentChatId())?.metadata?.persona_addon_states?.[scored.persona.id])}|${JSON.stringify(chatSnapshots.get(currentChatId())?.metadata?.pao_variant_choices?.[scored.persona.id])}`, existing = chatControllers.get(popover);
+    const signature = `${scored.persona.id}|${pairs.map((pair) => pair.addon.id).join("|")}|${JSON.stringify(layout.groups)}|${JSON.stringify(layout.categories)}|${JSON.stringify(layout.addonCategories)}|${layout.collapsedCategoryIds.join(",")}|${layout.ungroupedOrder.join(",")}|${layout.collapsedGroupIds.join(",")}|${JSON.stringify(layout.variants)}|${JSON.stringify(chatSnapshots.get(currentChatId())?.metadata?.persona_addon_states?.[scored.persona.id])}|${JSON.stringify(chatSnapshots.get(currentChatId())?.metadata?.pao_variant_choices?.[scored.persona.id])}`, existing = chatControllers.get(popover);
     if (existing) {
       if (existing.signature !== signature || existing.nativeButtons.length !== buttons.length || buttons.some((button, index) => button !== existing.nativeButtons[index]) || existing.wrappers.some(wrapper => !popover.contains(wrapper))) {
         existing.destroy();
@@ -1387,7 +1413,7 @@ function setup(ctx) {
       let selected = chatCategoryFilters.get(scored.persona.id) || "";
       if (selected && !categories.some(category => category.id === selected)) selected = "";
       chatCategoryFilters.set(scored.persona.id, selected);
-      const countFor = category => category.groups.reduce((count, group) => count + group.addonIds.filter(id => byId.has(id)).length, 0);
+      const countFor = category => (category.directIds || []).filter(id => byId.has(id)).length + category.groups.reduce((count, group) => count + group.addonIds.filter(id => byId.has(id)).length, 0);
       for (const { button, addon } of pairs) {
         button.classList.toggle("pao-variant-hidden", !!currentLayout.variants[addon.id]);
         button.classList.add("pao-category-hidden");
@@ -1415,7 +1441,8 @@ function setup(ctx) {
       for (const category of categories) {
         if (selected && selected !== category.id) continue;
         const groups = category.groups.map(group => ({ ...group, ids: group.addonIds.filter(id => byId.has(id)) })).filter(group => group.ids.length);
-        if (!groups.length) continue;
+        const directIds = (category.directIds || []).filter(id => byId.has(id));
+        if (!groups.length && !directIds.length) continue;
         const categoryCollapsed = currentLayout.categories.length > 0 && currentLayout.collapsedCategoryIds.includes(category.id);
         if (currentLayout.categories.length) {
           const wrapper = ctx.dom.inject(popover, '<div class="pao-category-heading"><button class="pao-chat-category" type="button"><span class="pao-category-dot"></span><span class="pao-category-arrow"></span><span class="pao-category-name"></span><span class="pao-category-count"></span></button></div>', "beforeend");
@@ -1429,6 +1456,11 @@ function setup(ctx) {
             event.preventDefault(); event.stopPropagation();
             mutateLayout(scored.persona.id, draft => { draft.collapsedCategoryIds = categoryCollapsed ? draft.collapsedCategoryIds.filter(id => id !== category.id) : [...draft.collapsedCategoryIds, category.id]; }, categoryCollapsed ? "Category opened" : "Category closed"); controller.render();
           });
+        }
+        for (const id of directIds) {
+          const row = byId.get(id); row.style.order = String(order++);
+          row.classList.remove('pao-category-hidden', 'pao-chat-addon-nested');
+          row.classList.toggle('pao-collapsed-item', categoryCollapsed);
         }
         for (const group of groups) {
           const collapsed = currentLayout.collapsedGroupIds.includes(group.id);
