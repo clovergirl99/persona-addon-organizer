@@ -252,3 +252,26 @@ test('selecting a category hides its repeated heading and reveals previously col
   h.click(h.chip('All'));assert.equal(h.popover.querySelectorAll('.pao-chat-category').length,3);
   assert.deepEqual(h.shown(),['c','d']);
 });
+
+
+for (const grouped of [false,true]) test('alphabetical add-on display in editor and picker: '+(grouped?'inside a group':'directly in a category'),async()=>{
+  const config=base();config.personas.p.groups=grouped?[{id:'all',name:'All items',categoryId:'main',addonIds:['a','b','c','d','e']}]:[];
+  config.personas.p.ungroupedOrder=grouped?[]:['a','b','c','d','e'];
+  if(!grouped)config.personas.p.addonCategories={a:'main',b:'main',c:'main',d:'main',e:'main'};
+  const h=await harness(config);const before=structuredClone(h.api.layoutFor('p'));
+  h.api.mountEditor(h.editor);
+  const editorIds=[...h.editor.querySelectorAll('[data-pao-addon-id]')].sort((a,b)=>Number(a.style.order)-Number(b.style.order)).map(card=>card.dataset.paoAddonId);
+  assert.deepEqual(editorIds,['d','e','b','c','a']);
+  h.api.mountChatPopover(h.popover);h.click(h.chip('Main'));
+  const buttons=[...h.popover.querySelectorAll('[data-addon]')].filter(row=>!row.classList.contains('pao-category-hidden'));
+  assert.deepEqual(buttons.slice().sort((a,b)=>Number(a.style.order)-Number(b.style.order)).map(row=>row.dataset.addon),['d','e','b','c','a']);
+  assert.deepEqual([...h.popover.querySelectorAll('[data-addon]')].map(row=>row.dataset.addon),['a','b','c','d','e']);
+  assert.deepEqual(structuredClone(h.api.layoutFor('p').groups),before.groups);
+  assert.deepEqual(structuredClone(h.api.layoutFor('p').ungroupedOrder),before.ungroupedOrder);
+});
+
+test('alphabetical labels use natural age ordering and retain same-name add-on identities',()=>{
+  const model=runInNewContext(frontend.split('// src/frontend.ts')[0]+'\n({alphabeticalAddonIds})');
+  const labels=new Map([['age10','Age 10'],['age2','Age 2'],['z','Zulu'],['a','Alpha'],['same2','Same'],['same1','Same']]);
+  assert.deepEqual(structuredClone(model.alphabeticalAddonIds(['z','age10','same2','a','age2','same1'],labels)),['age2','age10','a','same2','same1','z']);
+});

@@ -17,6 +17,9 @@ function uniqueStrings(value) {
   }
   return result;
 }
+function alphabeticalAddonIds(ids, labels) {
+  return [...ids].sort((a, b) => String(labels.get(a) || '').localeCompare(String(labels.get(b) || ''), undefined, { sensitivity: 'base', numeric: true }));
+}
 function normalizeLayout(value, addonIds) {
   const raw = value && typeof value === "object" ? value : {};
   const categories = [];
@@ -262,6 +265,8 @@ function planAddonChoice(layout, addons, current, previousOrder, previousFamilie
 var SETTING_KEY = "personaAddonOrganizer:v1";
 var UNGROUPED_KEY = "__ungrouped__";
 var CSS = `
+  [data-pao-addon-id] .pao-order,[data-pao-addon-id] [class*="_addonDragHandle_"]{display:none!important}
+
   .pao-version-native-hidden{display:none!important}.pao-version-tree,.pao-version-add{margin-top:7px;border:1px solid var(--lumiverse-border);border-radius:7px;padding:6px 8px;color:var(--lumiverse-text);font-size:11px}.pao-version-tree>summary,.pao-version-add>summary{cursor:pointer;font-weight:600}.pao-version-tree-body,.pao-version-fields{display:flex;flex-direction:column;gap:7px;padding-top:8px}.pao-version-node{display:flex;flex-direction:column;gap:6px;padding:8px;border-left:3px solid var(--lumiverse-primary);border-radius:5px;background:var(--lumiverse-bg-elevated);min-width:0}.pao-version-heading{display:flex;gap:6px;align-items:center}.pao-version-heading>.pao-input{flex:1;min-width:0}.pao-version-heading>.pao-help{white-space:nowrap}.pao-version-thumb{width:32px;height:32px;object-fit:cover;border-radius:5px;flex:0 0 32px}.pao-version-file{max-width:100%;width:100%;font:inherit;color:inherit}.pao-version-node>.pao-select,.pao-version-fields>.pao-select{width:100%;max-width:100%;min-width:0}
 
   .pao-direct-category-heading{display:flex;align-items:center;gap:6px;width:100%;padding:8px 10px;font:inherit;font-size:11px;font-weight:700;text-align:left;color:var(--lumiverse-primary);background:transparent;border:0;border-bottom:1px solid var(--lumiverse-border);cursor:pointer}.pao-direct-category-heading:focus-visible{outline:2px solid var(--lumiverse-primary);outline-offset:2px}.pao-addon-category{width:100%}
@@ -962,7 +967,8 @@ function setup(ctx) {
         if (child.matches('[class*="_sectionAddRow_"]'))
           child.style.order = "9000";
       }
-      const sections = [...layout.groups.map((group) => ({ id: group.id, collapseKey: group.id, name: group.name, ids: group.addonIds, categoryId: group.categoryId })), ...layout.categories.map(category => ({ id: '', direct: true, categoryId: category.id, name: category.name, ids: layout.ungroupedOrder.filter(id => layout.addonCategories[id] === category.id) })).filter(section => section.ids.length), { id: "", collapseKey: UNGROUPED_KEY, name: "Ungrouped", ids: layout.ungroupedOrder.filter(id => !layout.addonCategories[id]) }];
+      const editorLabels = new Map(pairs.map(({card, addon}) => [addon.id, card.querySelector('input[class*="_addonLabelInput_"]')?.value || addon.label]));
+      const sections = [...layout.groups.map((group) => ({ id: group.id, collapseKey: group.id, name: group.name, ids: group.addonIds, categoryId: group.categoryId })), ...layout.categories.map(category => ({ id: '', direct: true, categoryId: category.id, name: category.name, ids: layout.ungroupedOrder.filter(id => layout.addonCategories[id] === category.id) })).filter(section => section.ids.length), { id: "", collapseKey: UNGROUPED_KEY, name: "Ungrouped", ids: layout.ungroupedOrder.filter(id => !layout.addonCategories[id]) }].map(section => ({ ...section, ids: alphabeticalAddonIds(section.ids, editorLabels) }));
       sections.forEach((section, sectionIndex) => {
         const collapsed = section.direct ? layout.collapsedCategoryIds.includes(section.categoryId) : layout.collapsedGroupIds.includes(section.collapseKey);
         if (section.direct) {
@@ -1420,6 +1426,7 @@ function setup(ctx) {
         byId.set(native[0], row);
       }
       if (choiceStatus) { const status = ctx.dom.inject(popover, '<div class="pao-choice-status" role="status"></div>', "beforeend"); (status.querySelector(".pao-choice-status") || status).textContent = choiceStatus; status.style.order = "2"; wrappers.push(status); }
+      const pickerLabels = new Map([...byId].map(([id,row]) => [id, row.querySelector('.pao-variant-label')?.textContent || scored.views.find(addon => addon.id === id)?.label || '']));
       const categories = categorySections(currentLayout);
       let selected = chatCategoryFilters.get(scored.persona.id) || "";
       if (selected && !categories.some(category => category.id === selected)) selected = "";
@@ -1451,8 +1458,8 @@ function setup(ctx) {
       let order = 100;
       for (const category of categories) {
         if (selected && selected !== category.id) continue;
-        const groups = category.groups.map(group => ({ ...group, ids: group.addonIds.filter(id => byId.has(id)) })).filter(group => group.ids.length);
-        const directIds = (category.directIds || []).filter(id => byId.has(id));
+        const groups = category.groups.map(group => ({ ...group, ids: alphabeticalAddonIds(group.addonIds.filter(id => byId.has(id)), pickerLabels) })).filter(group => group.ids.length);
+        const directIds = alphabeticalAddonIds((category.directIds || []).filter(id => byId.has(id)), pickerLabels);
         if (!groups.length && !directIds.length) continue;
         const categoryCollapsed = !selected && currentLayout.categories.length > 0 && currentLayout.collapsedCategoryIds.includes(category.id);
         if (currentLayout.categories.length && !selected) {
