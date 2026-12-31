@@ -51,6 +51,7 @@ function normalizeLayout(value, addonIds) {
     addonIdsInGroup.forEach((addonId) => claimed.add(addonId));
     const group = { id, name: typeof candidate.name === "string" && candidate.name.trim() ? candidate.name.trim() : "Untitled group", addonIds: addonIdsInGroup, categoryId: categoryIds.has(candidate.categoryId) ? candidate.categoryId : "" };
     if (typeof candidate.selectionSet === "string" && candidate.selectionSet.trim()) group.selectionSet = candidate.selectionSet.trim().slice(0, 80);
+    if (typeof candidate.baseAddonId === "string" && known.has(candidate.baseAddonId)) group.baseAddonId = candidate.baseAddonId;
     if (candidate.avatar && typeof candidate.avatar.image_id === "string" && candidate.avatar.image_id) {
       group.avatar = { image_id: candidate.avatar.image_id, avatar_crop_image_id: typeof candidate.avatar.avatar_crop_image_id === "string" ? candidate.avatar.avatar_crop_image_id : null };
       if (candidate.avatar.members && typeof candidate.avatar.members === "object") {
@@ -90,6 +91,9 @@ function normalizeLayout(value, addonIds) {
       }
     }
   }
+  // Supplemental group content must be a normal local/attached add-on, not an
+  // image-only node or a conditional version selected by the family resolver.
+  for (const group of groups) if (variants[group.baseAddonId]) delete group.baseAddonId;
   return { categories, groups, ungroupedOrder, addonCategories, tagRules, collapsedGroupIds, collapsedCategoryIds, variants };
 }
 function categorySections(layout) {
@@ -142,7 +146,8 @@ function conditionSources(layout, rule, condition) {
   if (condition.startsWith('addon:')) return [condition.slice(6)];
   if (condition.startsWith('family:')) return Object.entries(layout.variants).filter(([, item]) => familyKey(item.family) === condition.slice(7) && familyKey(item.family) !== familyKey(rule.family)).map(([id]) => id);
   if (condition.startsWith('group:')) {
-    const ids = layout.groups.find(group => group.id === condition.slice(6))?.addonIds || [];
+    const group = layout.groups.find(group => group.id === condition.slice(6));
+    const ids = (group?.addonIds || []).filter(id => id !== group.baseAddonId);
     const plain = ids.filter(id => !layout.variants[id]);
     return plain.length ? plain : ids.filter(id => !layout.variants[id]?.automatic && familyKey(layout.variants[id]?.family) !== familyKey(rule.family));
   }
@@ -186,10 +191,23 @@ function familyResolutionOrder(layout, families, order = []) {
   }
   return { ordered: resolved, blocked: [...remaining.keys()] };
 }
-function planAddonChoice(layout, addons, current, previousOrder, previousFamilies, action) {
+function planAddonChoice(layout, addons, current, previousOrder, previousFamilies, action, previousGroupAddons = {}) {
   const byId = new Map(addons.map(addon=>[addon.id,addon]));
   const hasAvatar = id => !!(byId.get(id)?.avatar_image_id || byId.get(id)?.avatar_crop_image_id);
   const states = Object.fromEntries(addons.map(addon => [addon.id, typeof current?.[addon.id] === 'boolean' ? current[addon.id] : addon.enabled === true]));
+  // Strip only the last automatic overlay before evaluating real choices.
+  // This prevents a shared add-on from keeping its own group alive, chaining
+  // into another group, or leaking across an exclusive age change.
+  const managed = {};
+  for (const [id, record] of Object.entries(previousGroupAddons || {})) {
+    if (byId.has(id) && record && typeof record.enabledBefore === 'boolean') {
+      managed[id] = typeof action.baselineOverrides?.[id] === 'boolean' ? action.baselineOverrides[id] : record.enabledBefore;
+      states[id] = managed[id];
+    }
+  }
+  if (action.addonId && Object.hasOwn(managed, action.addonId) && layout.groups.some(group => group.baseAddonId === action.addonId && group.addonIds.some(id => id !== group.baseAddonId && states[id] && !layout.variants[id]?.automatic))) {
+    throw new Error('This add-on follows an active group. Turn off that group’s choices or clear its group add-on assignment to disable it.');
+  }
   const families = variantFamilies(layout), familyByKey = new Map(families.map(family=>[family.key,family]));
   const chosen = new Set((Array.isArray(previousFamilies) ? previousFamilies : families.filter(family=>!family.automatic && family.ids.some(id=>states[id])).map(family=>family.key)).filter(key=>familyByKey.has(key) && !familyByKey.get(key).automatic));
   let order = uniqueStrings(previousOrder).filter(id=>byId.has(id));
@@ -198,6 +216,7 @@ function planAddonChoice(layout, addons, current, previousOrder, previousFamilie
     const group = layout.groups.find(group=>group.addonIds.includes(id));
     if (!group?.selectionSet) return;
     for (const peer of layout.groups.filter(item=>familyKey(item.selectionSet)===familyKey(group.selectionSet))) for (const member of peer.addonIds) {
+      if (layout.groups.some(item => item.baseAddonId === member)) continue;
       const key = familyKey(layout.variants[member]?.family);
       if (exceptFamily && key===exceptFamily) continue;
       states[member]=false; if (key) chosen.delete(key);
@@ -257,7 +276,18 @@ function planAddonChoice(layout, addons, current, previousOrder, previousFamilie
   }).filter(Boolean).sort((a,b)=>compareSpecificity(b.info,a.info)||b.last-a.last);
   const winner=candidates[0],lastPhoto=order.filter(id=>states[id]&&hasAvatar(id)).at(-1);
   if(winner&&lastPhoto!==winner.target){touch(winner.target);if(winner.id!==winner.target)touch(winner.id);}
-  return {states,order,families:[...chosen]};
+  // Evaluate every group against the resolved manual/conditional selections
+  // BEFORE adding any helpers. Helpers add content; they do not select groups
+  // or participate in image-version resolution.
+  const required = new Set(layout.groups.filter(group => byId.has(group.baseAddonId) && !layout.variants[group.baseAddonId] && group.addonIds.some(id => id !== group.baseAddonId && states[id] && !layout.variants[id]?.automatic)).map(group => group.baseAddonId));
+  const groupAddons = {};
+  for (const id of required) { groupAddons[id] = { enabledBefore: states[id] === true }; states[id] = true; }
+  // Older helper records disappear after their last group is deselected. Their
+  // manual baseline was restored above. Lowest avatar priority preserves the
+  // selected group's base avatar and deeper image sub-versions.
+  const helpers = [...required];
+  order = [...helpers, ...order.filter(id => !required.has(id))];
+  return {states,order,families:[...chosen],groupAddons};
 }
 
 
@@ -475,7 +505,7 @@ function setup(ctx) {
     const context = await resolveChatContext();
     if (!context || context.persona.id !== personaId || currentChatId() !== context.chat.id) return;
     const m = context.chat.metadata || {};
-    const plan = planAddonChoice(layoutFor(personaId), context.addons, m.persona_addon_states?.[personaId], m.persona_addon_toggle_order?.[personaId], m.pao_variant_choices?.[personaId], { reconcile: true });
+    const plan = planAddonChoice(layoutFor(personaId), context.addons, m.persona_addon_states?.[personaId], m.persona_addon_toggle_order?.[personaId], m.pao_variant_choices?.[personaId], { reconcile: true }, m.pao_group_addons?.[personaId]);
     await commitChoicePlan(context, plan);
   };
   const createImageVersion = async (body, personaId, parentId, trigger, name, file) => {
@@ -613,6 +643,7 @@ function setup(ctx) {
       persona_addon_avatar_versions: { ...metadata.persona_addon_avatar_versions, [personaId]: ctx.uuid.v4() },
       pao_variant_choices: { ...metadata.pao_variant_choices, [personaId]: plan.families }
     };
+    if (Object.keys(plan.groupAddons || {}).length || metadata.pao_group_addons?.[personaId]) partial.pao_group_addons = { ...metadata.pao_group_addons, [personaId]: plan.groupAddons || {} };
     // One server merge changes all versions and avatar precedence together.
     const updated = await fetchJson(`/api/v1/chats/${encodeURIComponent(chatId)}/metadata`, { method: "PATCH", body: JSON.stringify(partial) });
     if (!destroyed) { chatSnapshots.set(chatId, updated); queueScan(); }
@@ -627,7 +658,7 @@ function setup(ctx) {
       const context = await resolveChatContext();
       if (!context || context.chat.id !== chatId || context.persona.id !== personaId || currentChatId() !== chatId) throw new Error("The active persona or chat changed. Choose the add-on again.");
       const metadata = context.chat.metadata || {}, layout = layoutFor(personaId);
-      const plan = planAddonChoice(layout, context.addons, metadata.persona_addon_states?.[personaId], metadata.persona_addon_toggle_order?.[personaId], metadata.pao_variant_choices?.[personaId], action);
+      const plan = planAddonChoice(layout, context.addons, metadata.persona_addon_states?.[personaId], metadata.persona_addon_toggle_order?.[personaId], metadata.pao_variant_choices?.[personaId], action, metadata.pao_group_addons?.[personaId]);
       return await commitChoicePlan(context, plan);
     });
     choiceChain = task.catch(() => {});
@@ -792,6 +823,22 @@ function setup(ctx) {
     input.setAttribute("aria-label", "Exclusive selection set for " + group.name);
     label.append(input); content.append(label, make("div", "pao-help", "Give Adult, Teen and Child the same set name (Age). Choosing an add-on in one group then turns off the other ages in that set."));
     input.addEventListener("change", () => { mutateLayout(personaId, draft => { const target = draft.groups.find(item => item.id === group.id); if (target) { if (input.value.trim()) target.selectionSet = input.value.trim(); else delete target.selectionSet; } }, "Selection set saved"); });
+    const baseLabel = make('label', 'pao-option-label', 'Automatic group add-on'), baseRow = make('div', 'pao-avatar-tools'), baseSelect = make('select', 'pao-select'), baseClear = make('button', 'pao-btn', 'Clear group add-on');
+    baseSelect.setAttribute('aria-label', 'Automatic group add-on for ' + group.name);
+    const noBase = make('option', '', 'None — no additional add-on'); noBase.value = ''; baseSelect.append(noBase);
+    for (const addon of addonsFor(personaId).filter(item => !layoutFor(personaId).variants[item.id]).sort((a,b) => a.label.localeCompare(b.label, undefined, {sensitivity:'base',numeric:true}))) {
+      const option = make('option', '', addonPath(personaId, addon.id)); option.value = addon.id; baseSelect.append(option);
+    }
+    baseSelect.value = group.baseAddonId || ''; baseClear.type = 'button'; baseClear.disabled = !group.baseAddonId;
+    const saveBase = () => {
+      const id = baseSelect.value;
+      mutateLayout(personaId, draft => { const target = draft.groups.find(item => item.id === group.id); if (target) { if (id) target.baseAddonId = id; else delete target.baseAddonId; } }, id ? 'Group add-on assigned' : 'Group add-on cleared');
+      baseClear.disabled = !id;
+    };
+    baseSelect.addEventListener('change', saveBase);
+    baseClear.addEventListener('click', () => { baseSelect.value = ''; saveBase(); });
+    baseRow.append(baseSelect, baseClear); baseLabel.append(baseRow);
+    content.append(baseLabel, make('div', 'pao-help', 'Adds this add-on whenever a main choice in this group is on. It turns off when the last choice is off, unless it was already on manually. The same add-on can serve several groups. Group avatars and image sub-versions keep priority.'));
     const row = make("div", "pao-avatar-tools"), upload = make("button", "pao-btn", "Upload group avatar"), file = make("input"), source = make("select", "pao-select"), use = make("button", "pao-btn", "Use avatar"), clear = make("button", "pao-btn", "Clear group avatar"), status = make("div", "pao-status", group.avatar ? "Group avatar assigned" : "No group avatar assigned");
     file.type = "file"; file.accept = "image/*"; file.hidden = true;
     file.setAttribute("aria-label", "Upload avatar for " + group.name);
@@ -1445,7 +1492,9 @@ function setup(ctx) {
       if (!pair) return;
       const current = layoutFor(scored.persona.id), group = current.groups.find(item => item.addonIds.includes(pair.addon.id));
       const conditionalSource = Object.values(current.variants).some(rule => conditionsFor(rule).some(condition => condition === "addon:" + pair.addon.id || (group && condition === "group:" + group.id)));
-      if (!group?.selectionSet && !conditionalSource && !current.variants[pair.addon.id]) return;
+      const groupLinked = current.groups.some(item => item.baseAddonId && (item.addonIds.includes(pair.addon.id) || item.baseAddonId === pair.addon.id));
+      const managedHelper = chatSnapshots.get(currentChatId())?.metadata?.pao_group_addons?.[scored.persona.id]?.[pair.addon.id];
+      if (!group?.selectionSet && !conditionalSource && !current.variants[pair.addon.id] && !groupLinked && !managedHelper) return;
       event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation();
       const rule = current.variants[pair.addon.id];
       runChoice(rule ? { family: rule.family } : { addonId: pair.addon.id });
@@ -1677,7 +1726,7 @@ function setup(ctx) {
       const layout = normalizeLayout(settings.personas[persona.id], addons.map(addon => addon.id));
       chatSnapshots.set(chat.id, chat); queueScan();
       const tagged = context.character ? resolveTagRuleStates(layout, context.character.tags || []) : {};
-      if (!Object.keys(tagged).length && !Object.keys(layout.variants).length) return;
+      if (!Object.keys(tagged).length && !Object.keys(layout.variants).length && !layout.groups.some(group => group.baseAddonId) && !Object.keys(metadata.pao_group_addons?.[persona.id] || {}).length) return;
       const effective = Object.fromEntries(addons.map(addon => [addon.id, metadata.persona_addon_states?.[persona.id]?.[addon.id] ?? addon.enabled === true]));
       const next = { ...effective }, families = variantFamilies(layout);
       let order = uniqueStrings(metadata.persona_addon_toggle_order?.[persona.id]);
@@ -1691,9 +1740,9 @@ function setup(ctx) {
         const ruled = family.ids.filter(id => id in tagged);
         if (ruled.length) { if (ruled.some(id => tagged[id])) wanted.add(family.key); else wanted.delete(family.key); }
       }
-      const plan = planAddonChoice(layout, addons, next, order, [...wanted], { reconcile: true });
+      const plan = planAddonChoice(layout, addons, next, order, [...wanted], { reconcile: true, baselineOverrides: tagged }, metadata.pao_group_addons?.[persona.id]);
       const changed = Object.keys(plan.states).some(id => plan.states[id] !== effective[id]);
-      if (!changed && JSON.stringify(plan.order) === JSON.stringify(metadata.persona_addon_toggle_order?.[persona.id] || []) && JSON.stringify(plan.families) === JSON.stringify(metadata.pao_variant_choices?.[persona.id] || [])) return;
+      if (!changed && JSON.stringify(plan.order) === JSON.stringify(metadata.persona_addon_toggle_order?.[persona.id] || []) && JSON.stringify(plan.families) === JSON.stringify(metadata.pao_variant_choices?.[persona.id] || []) && JSON.stringify(plan.groupAddons) === JSON.stringify(metadata.pao_group_addons?.[persona.id] || {})) return;
       if (choicePending || destroyed || currentChatId() !== chat.id) return;
       await commitChoicePlan(context, plan);
     } catch (error) {
@@ -1770,6 +1819,3 @@ function setup(ctx) {
 export {
   setup
 };
-
-
-

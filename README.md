@@ -2,6 +2,22 @@
 
 An independent, unofficial extension compatible with Lumiverse.
 
+## Automatic group add-ons (2.12.0)
+
+In the persona add-on editor, expand a group's **Group options & avatar** and choose an **Automatic group add-on**. Create the shared add-on with Lumiverse's normal **Add add-on** button first, then select it here. Choose **None** or **Clear group add-on** to remove the assignment. The choice is saved with that persona's group layout and survives updates.
+
+For example, assign **Adult base** to your **Adult** group. Selecting **18**, **21**, or **25** in chat enables both the age and **Adult base**. Switching to a Teen group replaces the automatic Adult base with the Teen group's assigned add-on. It applies to any new main choices added to that group later, too.
+
+- Main choices remain selected normally. The shared add-on supplies its own content once; nothing is copied into every member's text.
+- When the last main choice is off, the add-on returns to its prior manual state. Something already enabled manually stays enabled.
+- Several groups may share one add-on. It stays on while any of those groups is active, without being included more than once.
+- Local and attached global add-ons can be selected. Conditional versions and image-only nodes are not eligible as shared content; a resolved conditional main choice can still activate its group's shared content.
+- A shared add-on can live inside or outside its group, but is not itself a main choice for that group. Automatic helpers do not chain into other groups or image-version rules. Select your actual age/species/etc. to activate those contexts.
+- Group avatars and nested image versions keep priority over any image on the shared content add-on.
+- While a group requires its shared add-on, switching the shared add-on off directly shows an explanation. Turn off the group's main choices or clear the assignment instead.
+
+Changes use the existing single chat-metadata save, with prior manual state tracked per chat/persona. Persona-wide defaults and other chats are not toggled. Removing an assignment or group cleans up its previous automatic state the next time that chat is reconciled. Existing categories, groups, images, and the 2.11.0 message persona displays are retained.
+
 ## Install from GitHub
 
 In Lumiverse, open Extensions, choose Add Extension, and paste:
@@ -191,7 +207,3 @@ add-ons and character tags remain owned by Lumiverse.
 Install from the GitHub repository URL through Lumiverse's extension manager and enable it. Open a
 persona's normal **Add-Ons** editor to create groups, order add-ons, and assign
 trigger tags.
-
-
-
-

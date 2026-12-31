@@ -67,7 +67,7 @@ test('normalization preserves group avatars while pruning deleted add-on version
   assert.equal(l.variants.catChild, undefined);
 });
 
-async function harness({ catAvatar = true, bound = false } = {}) {
+async function harness({ catAvatar = true, bound = false, groupBase = false } = {}) {
   const { document, window } = parseHTML('<html><body><div data-spindle-mount="chat_composer_above" data-spindle-scope="chat:chat-1:composer"></div><div role="dialog"><div class="_body_test" id="editor"></div></div><div id="popover"><div class="_addonPopoverHeader_test">Persona Add-Ons</div></div></body></html>');
   Object.defineProperty(window.HTMLSelectElement.prototype, 'value', {
     get() { return this.querySelector('option[selected]')?.value ?? this.querySelector('option')?.value ?? ''; },
@@ -77,6 +77,7 @@ async function harness({ catAvatar = true, bound = false } = {}) {
     ...(['adult25', 'adult30'].includes(id) ? { avatar_image_id: 'adult-image' } : id === 'catAdult' && catAvatar ? { avatar_image_id: 'adult-cat-image' } : {}) })), attached_global_addons: [{ id: 'catTeen', enabled: false, avatar_image_id: 'teen-cat-image' }] } };
   const globals = [{ id: 'catTeen', label: 'catTeen', content: 'teen cat' }];
   let settings = { version: 1, personas: { p: rawLayout() } }, failPatch = false, nextRead = false, heldRead;
+  if (groupBase) settings.personas.p.groups[0].baseAddonId = 'shy';
   const chats = { 'chat-1': { id: 'chat-1', character_id: 'c', metadata: { custom_note: 'untouched', active_persona_id: 'p', persona_addon_states: { p: bound ? {} : { adult25: true }, other: { keep: true } }, persona_addon_toggle_order: { p: ['adult25'] } } }, 'chat-2': { id: 'chat-2', metadata: { active_persona_id: 'p' } } };
   const writes = [], avatars = [], requests = [], response = value => ({ ok: true, json: async () => structuredClone(value) });
   const editor = document.getElementById('editor'), popover = document.getElementById('popover');
@@ -181,6 +182,55 @@ test('editor keeps version controls in group options and picker shows one family
   assert.equal(h.editor.querySelectorAll('.pao-group-options .pao-variant-config').length, 3);
   assert.ok(h.editor.querySelector('.pao-group-options .pao-version-tree'));
   h.api.mountChatPopover(h.popover); assert.equal(h.popover.querySelectorAll('.pao-variant-choice').length, 1); assert.equal(h.popover.querySelector('.pao-variant-label').textContent, 'Cat demihuman'); assert.equal(h.popover.querySelectorAll('.pao-variant-hidden').length, 3);
+});
+
+test('group base selector saves and reloads its assignment and clearing restores automatic state', async () => {
+  const h=await harness();h.api.mountEditor(h.editor);
+  let select=h.editor.querySelector('[aria-label="Automatic group add-on for Adult"]');
+  assert.ok(select);assert.equal([...select.querySelectorAll('option')].some(o=>o.value==='catAdult'),false,'conditional versions are not supplemental choices');
+  select.value='shy';select.dispatchEvent(new h.window.Event('change'));await h.api.saved();
+  for(let i=0;i<4;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.settings().personas.p.groups[0].baseAddonId,'shy');
+  assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p.shy,true);
+  await h.api.refreshData();h.api.mountEditor(h.editor);select=h.editor.querySelector('[aria-label="Automatic group add-on for Adult"]');assert.equal(select.value,'shy');
+  const options=select.closest('.pao-group-options-body');[...options.querySelectorAll('button')].find(b=>b.textContent==='Clear group add-on').click();await h.api.saved();
+  for(let i=0;i<4;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.settings().personas.p.groups[0].baseAddonId,undefined);assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p.shy,false);
+});
+
+test('group base and age switch commit together, preserve avatars, and never modify persona defaults', async () => {
+  const h=await harness({groupBase:true});h.setAvatar('shy','helper-avatar');await h.api.applyTagAutomation();
+  const metadata=h.chats['chat-1'].metadata;assert.equal(metadata.persona_addon_states.p.shy,true);assert.equal(h.avatar(),'adult-image');
+  const before=h.writes.length;await h.api.chooseAddon('p',{addonId:'teen16'});assert.equal(h.writes.length,before+1);
+  assert.equal(metadata.persona_addon_states.p.shy,false);assert.equal(metadata.persona_addon_states.p.teen16,true);
+  assert.equal(h.chats['chat-2'].metadata.persona_addon_states,undefined);assert.equal(h.persona().metadata.addons.find(a=>a.id==='shy').enabled,false);
+});
+
+test('simple group clicks are intercepted so shared content is included in the same save', async () => {
+  const h=await harness();h.api.mutateLayout('p',l=>{const g=l.groups.find(g=>g.id==='adult');delete g.selectionSet;g.baseAddonId='shy';l.variants={};},'Set group base');
+  await h.api.saved();for(let i=0;i<4;i++)await new Promise(resolve=>setImmediate(resolve));
+  h.api.mountChatPopover(h.popover);const button=h.popover.querySelector('[data-addon="adult25"]');const e=new h.window.Event('click',{bubbles:true,cancelable:true});button.dispatchEvent(e);await h.api.choicesSettled();
+  assert.equal(e.defaultPrevented,true);assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p.adult25,false);assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p.shy,false);
+});
+
+test('active group reconciliation is idle after its first helper save and respects manual helpers', async () => {
+  const h=await harness({groupBase:true});await h.api.applyTagAutomation();const count=h.writes.length;
+  await h.api.applyTagAutomation();await h.api.applyTagAutomation();assert.equal(h.writes.length,count);
+  const m=h.chats['chat-1'].metadata;m.pao_group_addons.other={keep:{enabledBefore:true}};
+  await h.api.chooseAddon('p',{addonId:'adult25'});assert.equal(m.pao_group_addons.other.keep.enabledBefore,true);assert.equal(m.persona_addon_states.p.shy,false);
+});
+
+test('attached global add-ons can supply shared group content without changing their defaults', async () => {
+  const h=await harness();h.api.mutateLayout('p',l=>{delete l.variants.catTeen;l.groups[0].baseAddonId='catTeen';},'Attach shared global content');await h.api.saved();for(let i=0;i<4;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p.catTeen,true);assert.equal(h.persona().metadata.attached_global_addons[0].enabled,false);
+  await h.api.chooseAddon('p',{addonId:'adult25'});assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p.catTeen,false);
+});
+
+test('a manually enabled shared add-on keeps its enabled state after leaving the group', async () => {
+  const h=await harness();h.setDefaultEnabled('shy',true);await h.api.refreshData();
+  h.api.mutateLayout('p',l=>{l.groups[0].baseAddonId='shy';},'Assign existing manual add-on');await h.api.saved();for(let i=0;i<4;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.chats['chat-1'].metadata.pao_group_addons.p.shy.enabledBefore,true);
+  await h.api.chooseAddon('p',{addonId:'adult25'});assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p.shy,true);assert.equal(h.persona().metadata.addons.find(a=>a.id==='shy').enabled,true);
 });
 
 test('external age changes reconcile the chosen family once and do not write repeatedly', async () => {
