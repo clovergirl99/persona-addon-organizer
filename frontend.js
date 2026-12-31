@@ -325,6 +325,75 @@ function addonLabelFromChatButton(button) {
   const spans = main ? [...main.querySelectorAll("span")] : [];
   return spans.at(-1)?.textContent?.trim() || "";
 }
+// Optional read-only message bookplate. Reuses the extension's existing scan;
+// no additional observer, timer, popup, or message/persona writes.
+function createUserPersonaDetails(ctx, { getPersonas = () => [], activePersona = () => '', fetchDetail = id => fetchJson(`/api/v1/personas/${encodeURIComponent(id)}`) } = {}) {
+  const records = new Map(), cache = new Map();
+  let stopped = false, revision = 0;
+  const identify = root => {
+    if (root.dataset.personaId) return root.dataset.personaId;
+    const src = root.querySelector('[class*="_headerLeft_"] > [class*="_avatar_"] img')?.getAttribute('src') || '';
+    const match = src.match(/\/api\/v1\/personas\/([^/?#]+)\/avatar(?:[/?#]|$)/);
+    if (match) { try { return decodeURIComponent(match[1]); } catch { return ''; } }
+    return activePersona() || '';
+  };
+  const enabled = root => typeof getComputedStyle === 'function' && getComputedStyle(root).getPropertyValue('--ag-user-persona-details').trim() === '1';
+  const write = (node, value) => { if (node.textContent !== value) node.textContent = value; };
+  const remove = record => { record.wrapper.removeEventListener('click', record.onClick); ctx.dom.uninject(record.wrapper); };
+  const detail = id => {
+    const saved = getPersonas().find(p => p.id === id);
+    if (saved && typeof saved.title === 'string' && typeof saved.description === 'string') return Promise.resolve(saved);
+    if (!cache.has(id)) {
+      const request = Promise.resolve().then(() => fetchDetail(id)).then(value => {
+        if (value?.id !== id) throw new Error('Persona identity changed');
+        return value;
+      });
+      cache.set(id, request);
+      if (cache.size > 32) cache.delete(cache.keys().next().value);
+    }
+    return cache.get(id);
+  };
+  const load = async record => {
+    const version = revision;
+    try {
+      const persona = await detail(record.id);
+      if (stopped || version !== revision || records.get(record.root) !== record || !record.wrapper.isConnected || identify(record.root) !== record.id) return;
+      const title = typeof persona.title === 'string' ? persona.title.trim() : '';
+      write(record.title, title);
+      if (record.title.hidden !== !title) record.title.hidden = !title;
+      write(record.body, typeof persona.description === 'string' && persona.description.trim() ? persona.description : 'No persona description.');
+    } catch {
+      if (!stopped && version === revision && records.get(record.root) === record && record.wrapper.isConnected)
+        write(record.body, 'Could not load the persona description.');
+    }
+  };
+  const scan = () => {
+    if (stopped) return;
+    for (const [root, record] of records) {
+      if (!root.isConnected || !record.wrapper.isConnected || !enabled(root) || identify(root) !== record.id) {
+        remove(record); records.delete(root);
+      }
+    }
+    for (const root of document.querySelectorAll(':is([data-component="BubbleMessage"],[data-component="MinimalMessage"])[data-part="user"]')) {
+      if (records.has(root) || !enabled(root)) continue;
+      const id = identify(root), meta = root.querySelector('[class*="_headerLeft_"] > [class*="_metaWrap_"]');
+      if (!id || !meta) continue;
+      const wrapper = ctx.dom.inject(meta, '<div class="pao-persona-tagline" hidden></div><details class="pao-persona-dreaming"><summary>Dreaming of</summary><div class="pao-persona-description" role="region" aria-label="Persona description">Loading persona description…</div></details>', 'beforeend');
+      wrapper.classList.add('pao-message-persona-host');
+      const record = { root, id, wrapper, title: wrapper.querySelector('.pao-persona-tagline'), body: wrapper.querySelector('.pao-persona-description'), onClick: event => event.stopPropagation() };
+      wrapper.addEventListener('click', record.onClick); records.set(root, record); void load(record);
+    }
+  };
+  return { scan, invalidate(id) {
+    revision++;
+    if (id) cache.delete(id); else cache.clear();
+    for (const record of records.values()) void load(record);
+  }, destroy() {
+    stopped = true; revision++;
+    for (const record of records.values()) remove(record);
+    records.clear(); cache.clear();
+  } };
+}
 function setup(ctx) {
   const makeId = (prefix) => `${prefix}-${ctx.uuid.v4()}`;
   const disposers = [ctx.dom.addStyle(CSS)];
@@ -339,9 +408,10 @@ function setup(ctx) {
   const chatCategoryFilters = new Map;
   const chatSnapshots = new Map;
   const pendingChatReads = new Set;
+  let messagePersonaDetails = null;
   let choiceChain = Promise.resolve(), choicePending = 0;
   const notice = message => document.dispatchEvent(new CustomEvent("pao:settings-saved", { detail: message }));
-  const adoptPersona = updated => { personas = personas.map(persona => persona.id === updated.id ? updated : persona); };
+  const adoptPersona = updated => { personas = personas.map(persona => persona.id === updated.id ? updated : persona); messagePersonaDetails?.invalidate(updated.id); };
   const avatarEndpoint = (personaId, addonId) => `/api/v1/personas/${encodeURIComponent(personaId)}/addons/${encodeURIComponent(addonId)}/avatar`;
   let versionEditing = false, avatarUiChain = Promise.resolve();
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -1523,6 +1593,7 @@ function setup(ctx) {
   const scan = () => {
     scanQueued = false;
     if (versionEditing) return;
+    messagePersonaDetails?.scan();
     for (const [body, controller] of [...editorControllers])
       if (!body.isConnected) {
         controller.destroy();
@@ -1651,9 +1722,19 @@ function setup(ctx) {
       settings = normalizeSettings(settingResult.value.value);
     activePersonaId = activePersonaResult.status === "fulfilled" && typeof activePersonaResult.value.value === "string" ? activePersonaResult.value.value : "";
     characterPersonaBindings = characterBindingsResult.status === "fulfilled" && characterBindingsResult.value.value && typeof characterBindingsResult.value.value === "object" ? characterBindingsResult.value.value : {};
+    messagePersonaDetails?.invalidate();
     queueScan();
     applyTagAutomation();
   };
+  messagePersonaDetails = createUserPersonaDetails(ctx, {
+    getPersonas: () => personas,
+    activePersona: () => {
+      const chat = chatSnapshots.get(currentChatId()), binding = characterPersonaBindings[chat?.character_id || ctx.getActiveChat?.()?.characterId];
+      if (!chat && currentChatId()) loadChatSnapshot();
+      return chat?.metadata?.active_persona_id || (typeof binding === 'string' ? binding : binding?.personaId) || activePersonaId;
+    }
+  });
+  disposers.push(() => messagePersonaDetails.destroy());
   const observer = new MutationObserver(queueScan);
   observer.observe(document.body, { childList: true, subtree: true });
   disposers.push(() => observer.disconnect());

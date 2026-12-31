@@ -14,6 +14,26 @@ The checked-in frontend.js includes the current extension and persistence fixes.
 
 ---
 
+## User message persona details (2.11.0)
+
+Angel's Grimoire can show the persona's saved **Short title / tagline** under the
+user identity and a **Dreaming of** disclosure containing the persona's saved
+description. Edit both fields in Lumiverse's normal persona editor. This display
+is read-only and does not alter messages, prompts, add-ons, or persona data.
+
+Import the updated Grimoire theme JSON and update this extension from GitHub.
+Other themes remain unchanged: the message display is enabled only where the
+computed CSS property `--ag-user-persona-details` equals `1`. Themes can style
+`.pao-message-persona-host`, `.pao-persona-tagline`, `.pao-persona-dreaming`, and
+`.pao-persona-description`. Keep the description in normal document flow so its
+native disclosure can expand the portrait frame on desktop and mobile.
+
+Persona identity comes from the message's explicit persona ID or native persona
+avatar URL, falling back to the active chat's persona binding. Saved title and
+description fields are rendered as plain text. Requests are shared by persona;
+repeat scans preserve the open state and do not create another observer or timer.
+
+
 # Persona Add-on Organizer
 
 ## 2.6.0 — Nested image sub-versions
