@@ -2,6 +2,21 @@
 
 An independent, unofficial extension compatible with Lumiverse.
 
+## Grouped prompt order and collapsed editor (2.13.1)
+
+Group text and its main choices stay together before unrelated add-ons in the native persona prompt:
+
+```text
+[main description]
+[group text]
+[selected add-on from that group]
+[all other add-ons]
+```
+
+With several groups containing text, each group forms its own block: group A text and selected choices, then group B text and selected choices, followed by unrelated add-ons. Unrelated add-ons keep their relative order. Ordering updates native local add-on sort positions and is stable across repeated reconciliation; add-on content and enabled states are not rewritten by the ordering pass.
+
+Every newly opened Add-Ons editor starts with group sections, direct category sections, and Ungrouped collapsed. Open an individual section or use **Expand all**. Expansions remain while that editor is open, including during saves and refreshes; closing and reopening starts collapsed again. Opening the editor does not itself rewrite saved settings or change enabled add-ons.
+
 ## Group add-on text (2.13.0)
 
 The group add-on dropdown is replaced by **Group add-on text** inside **Group options & avatar**. Type the common description directly into this multiline field. It saves automatically after a short pause or when you leave the field; **Save group text** also saves immediately and retries an interrupted save. The status below the field reports saving, success, or a problem.
@@ -14,7 +29,7 @@ While a main choice from that group is enabled, the native persona is assembled 
 [selected add-on text]
 ```
 
-Paragraphs and macros such as `{{user}}` are preserved. The common text is stored as one normal persona add-on managed by the extension. Its native sort order places it before individual add-ons, so the order is used in actual `{{persona}}` prompt construction, not just the displayed editor. With several active groups, their group texts come before the individual selected add-ons. Main persona descriptions and individual add-on bodies are not rewritten or combined on disk.
+Paragraphs and macros such as `{{user}}` are preserved. The common text is stored as one normal persona add-on managed by the extension. Its native sort order places it immediately before its group's choices, so the order is used in actual `{{persona}}` prompt construction, not just the displayed editor. Main persona descriptions and individual add-on bodies are not rewritten or combined on disk.
 
 The managed record is edited through the group text field and hidden from the ordinary add-on list/picker. Editing reuses its ID. Clearing the field clears its content and automatic activation without deleting the reusable record. It does not get an avatar, and your existing group images and image sub-versions keep their priority. Content activates only in chats with a main choice in that group.
 

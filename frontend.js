@@ -104,10 +104,22 @@ function normalizeLayout(value, addonIds) {
 }
 function groupTextIds(layout) { return new Set(layout.groups.map(group => group.textAddonId).filter(Boolean)); }
 function orderGroupTextAddons(layout, addons) {
-  const ids = groupTextIds(layout), ordinary = addons.filter(addon => !ids.has(addon.id));
-  const first = Math.min(0, ...ordinary.map(addon => Number.isFinite(addon.sort_order) ? addon.sort_order : 0));
-  const positions = new Map(layout.groups.filter(group => ids.has(group.textAddonId)).map((group, index) => [group.textAddonId, first - layout.groups.length + index - 1]));
-  return addons.map(addon => positions.has(addon.id) ? { ...addon, sort_order: positions.get(addon.id), outlet_name: '' } : addon);
+  const ids = groupTextIds(layout), byId = new Map(addons.map(addon => [addon.id, addon]));
+  const original = [...addons].sort((a,b) => (Number.isFinite(a.sort_order) ? a.sort_order : 0) - (Number.isFinite(b.sort_order) ? b.sort_order : 0));
+  const ordered = [], placed = new Set();
+  const place = id => { if (byId.has(id) && !placed.has(id)) { ordered.push(id); placed.add(id); } };
+  // Keep each common-text block adjacent to its choices. Disabled choices are
+  // filtered by Lumiverse when composing {{persona}}, so whichever member is
+  // selected follows its group text, ahead of unrelated content.
+  for (const group of layout.groups) {
+    const text = byId.get(group.textAddonId);
+    if (!text || !(typeof group.text === 'string' ? group.text : text.content || '').trim()) continue;
+    place(text.id);
+    for (const addon of original) if (group.addonIds.includes(addon.id) && !ids.has(addon.id)) place(addon.id);
+  }
+  for (const addon of original) place(addon.id);
+  const positions = new Map(ordered.map((id,index) => [id,index]));
+  return addons.map(addon => ({ ...addon, sort_order: positions.get(addon.id), ...(ids.has(addon.id) ? {outlet_name:''} : {}) }));
 }
 function categorySections(layout) {
   const sections = layout.categories.map(category => ({ ...category, directIds: layout.ungroupedOrder.filter(id => layout.addonCategories?.[id] === category.id), groups: layout.groups.filter(group => group.categoryId === category.id) }));
@@ -446,6 +458,7 @@ function setup(ctx) {
   // Local edits own the layout until their newest queued write succeeds.
   let settingsRevision = 0, settingsDirty = false, refreshRevision = 0;
   const editorControllers = new Map;
+  const editorSectionStates = new WeakMap();
   const expandedEditorOptions = new Set;
   const chatControllers = new Map;
   const profileControllers = new Map;
@@ -908,9 +921,14 @@ function setup(ctx) {
       button.setAttribute('aria-label', label + ' groups'); button.title = label + ' groups';
       button.addEventListener('click', event => {
         event.preventDefault(); event.stopPropagation();
+        if (controller.editorSections) {
+          const layout = layoutFor(personaId);
+          controller.editorSections.groups = new Set(collapse ? [] : [...layout.groups.map(group => group.id), '__ungrouped__']);
+          controller.editorSections.categories = new Set(collapse ? [] : [...layout.categories.map(category => category.id), '__uncategorized__']);
+        }
         mutateLayout(personaId, draft => {
           draft.collapsedGroupIds = collapse ? [...draft.groups.map(group => group.id), '__ungrouped__'] : [];
-          if (!collapse) draft.collapsedCategoryIds = [];
+          if (controller.editorSections || !collapse) draft.collapsedCategoryIds = collapse ? [...draft.categories.map(category => category.id), '__uncategorized__'] : [];
         }, collapse ? 'All groups collapsed' : 'All groups expanded');
         controller.render();
       });
@@ -936,7 +954,7 @@ function setup(ctx) {
   const renderGroupOptions = (body, personaId, group, order, controller, wrappers) => {
     const host = ctx.dom.inject(body, '<details class="pao-group-options"><summary>Group options &amp; avatar</summary><div class="pao-group-options-body"></div></details>', "beforeend");
     host.style.order = String(order); wrappers.push(host);
-    host.classList.toggle("pao-collapsed-item", layoutFor(personaId).collapsedGroupIds.includes(group.id));
+    host.classList.toggle("pao-collapsed-item", controller.editorSections ? !controller.editorSections.groups.has(group.id) : layoutFor(personaId).collapsedGroupIds.includes(group.id));
     const details = host.querySelector("details") || host;
     details.dataset.paoOptionKey = personaId + ":group:" + group.id;
     details.open = expandedEditorOptions.has(details.dataset.paoOptionKey);
@@ -958,7 +976,7 @@ function setup(ctx) {
     const saveText = make('button', 'pao-btn', 'Save group text'); saveText.type = 'button';
     const queueText = () => { draft.value = textField.value; reportGroupText(key, 'Unsaved changes…'); clearTimeout(draft.timer); draft.timer = setTimeout(() => flushGroupText(key), 500); };
     textField.addEventListener('input', queueText); textField.addEventListener('blur', () => flushGroupText(key)); saveText.addEventListener('click', () => { draft.value = textField.value; if (!layoutFor(personaId).groups.find(item => item.id === group.id)?.textAddonId && draft.value.trim()) draft.saved = undefined; flushGroupText(key); });
-    textLabel.append(textField); content.append(textLabel, make('div', 'pao-help', 'Main persona description → this group text → your selected add-on. Applies while a main choice in this group is on. Leave blank to add no group text.'), textStatus, saveText);
+    textLabel.append(textField); content.append(textLabel, make('div', 'pao-help', 'Main persona description → this group text → your selected add-on → other add-ons. Applies while a main choice in this group is on. Leave blank to add no group text.'), textStatus, saveText);
     if (typeof group.text === 'string' && draft.value !== draft.saved && !draft.running && !draft.timer) draft.timer = setTimeout(() => flushGroupText(key), 500);
     const row = make("div", "pao-avatar-tools"), upload = make("button", "pao-btn", "Upload group avatar"), file = make("input"), source = make("select", "pao-select"), use = make("button", "pao-btn", "Use avatar"), clear = make("button", "pao-btn", "Clear group avatar"), status = make("div", "pao-status", group.avatar ? "Group avatar assigned" : "No group avatar assigned");
     file.type = "file"; file.accept = "image/*"; file.hidden = true;
@@ -1037,6 +1055,8 @@ function setup(ctx) {
     const persona = findPersonaForEditor(body, localInputs);
     if (!persona)
       return;
+    if (editorSectionStates.get(body)?.personaId !== persona.id) editorSectionStates.set(body, { personaId: persona.id, groups: new Set(), categories: new Set() });
+    const editorSections = editorSectionStates.get(body);
     const views = personaAddons(persona, globals), localViews = views.filter((addon) => !addon.global), globalViews = views.filter((addon) => addon.global);
     const pairs = [...localCards.map((card, index) => ({ card, addon: localViews[index] })), ...globalCards.map((card, index) => ({ card, addon: globalViews[index] }))].filter((pair) => !!pair.addon);
     const textIds = groupTextIds(layoutFor(persona.id));
@@ -1052,7 +1072,7 @@ function setup(ctx) {
     }
     const wrappers = [];
     let rendering = false;
-    const controller = { signature, wrappers, render() {
+    const controller = { signature, wrappers, editorSections, render() {
       const textFocus = captureTextFocus(body);
       if (rendering || !body.isConnected)
         return;
@@ -1212,7 +1232,7 @@ function setup(ctx) {
       const editorLabels = new Map(pairs.map(({card, addon}) => [addon.id, card.querySelector('input[class*="_addonLabelInput_"]')?.value || addon.label]));
       const sections = [...layout.groups.map((group) => ({ id: group.id, collapseKey: group.id, name: group.name, ids: group.addonIds, categoryId: group.categoryId })), ...layout.categories.map(category => ({ id: '', direct: true, categoryId: category.id, name: category.name, ids: layout.ungroupedOrder.filter(id => layout.addonCategories[id] === category.id) })).filter(section => section.ids.length), { id: "", collapseKey: UNGROUPED_KEY, name: "Ungrouped", ids: layout.ungroupedOrder.filter(id => !layout.addonCategories[id]) }].map(section => ({ ...section, ids: alphabeticalAddonIds(section.ids, editorLabels) }));
       sections.forEach((section, sectionIndex) => {
-        const collapsed = section.direct ? layout.collapsedCategoryIds.includes(section.categoryId) : layout.collapsedGroupIds.includes(section.collapseKey);
+        const collapsed = section.direct ? !editorSections.categories.has(section.categoryId) : !editorSections.groups.has(section.collapseKey);
         if (section.direct) {
           const heading = ctx.dom.inject(body, '<button class="pao-direct-category-heading" type="button"><span class="pao-direct-category-arrow" aria-hidden="true"></span><span class="pao-direct-category-name"></span></button>', 'beforeend');
           const toggle = heading.querySelector('.pao-direct-category-heading') || heading;
@@ -1222,6 +1242,7 @@ function setup(ctx) {
           toggle.setAttribute('aria-label', 'Toggle category ' + section.name);
           toggle.addEventListener('click', event => {
             event.preventDefault(); event.stopPropagation();
+            if (collapsed) editorSections.categories.add(section.categoryId); else editorSections.categories.delete(section.categoryId);
             mutateLayout(persona.id, draft => {
               draft.collapsedCategoryIds = collapsed ? draft.collapsedCategoryIds.filter(id => id !== section.categoryId) : [...draft.collapsedCategoryIds, section.categoryId];
             }, collapsed ? 'Category opened' : 'Category closed');
@@ -1237,6 +1258,7 @@ function setup(ctx) {
         collapse.title = collapsed ? `Open ${section.name}` : `Close ${section.name}`;
         collapse.setAttribute("aria-expanded", String(!collapsed));
         collapse.addEventListener("click", () => {
+          if (collapsed) editorSections.groups.add(section.collapseKey); else editorSections.groups.delete(section.collapseKey);
           mutateLayout(persona.id, (draft) => {
             draft.collapsedGroupIds = collapsed ? draft.collapsedGroupIds.filter((id) => id !== section.collapseKey) : [...draft.collapsedGroupIds, section.collapseKey];
           }, collapsed ? "Group opened" : "Group closed");

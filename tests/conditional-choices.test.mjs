@@ -67,7 +67,7 @@ test('normalization preserves group avatars while pruning deleted add-on version
   assert.equal(l.variants.catChild, undefined);
 });
 
-async function harness({ catAvatar = true, bound = false, groupBase = false } = {}) {
+async function harness({ catAvatar = true, bound = false, groupBase = false, layoutOverride } = {}) {
   const { document, window } = parseHTML('<html><body><div data-spindle-mount="chat_composer_above" data-spindle-scope="chat:chat-1:composer"></div><div role="dialog"><div class="_body_test" id="editor"></div></div><div id="popover"><div class="_addonPopoverHeader_test">Persona Add-Ons</div></div></body></html>');
   Object.defineProperty(window.HTMLSelectElement.prototype, 'value', {
     get() { return this.querySelector('option[selected]')?.value ?? this.querySelector('option')?.value ?? ''; },
@@ -78,6 +78,7 @@ async function harness({ catAvatar = true, bound = false, groupBase = false } = 
   const globals = [{ id: 'catTeen', label: 'catTeen', content: 'teen cat' }];
   let settings = { version: 1, personas: { p: rawLayout() } }, failPatch = false, nextRead = false, heldRead;
   if (groupBase) settings.personas.p.groups[0].baseAddonId = 'shy';
+  if (layoutOverride) settings.personas.p = structuredClone(layoutOverride);
   const chats = { 'chat-1': { id: 'chat-1', character_id: 'c', metadata: { custom_note: 'untouched', active_persona_id: 'p', persona_addon_states: { p: bound ? {} : { adult25: true }, other: { keep: true } }, persona_addon_toggle_order: { p: ['adult25'] } } }, 'chat-2': { id: 'chat-2', metadata: { active_persona_id: 'p' } } };
   const writes = [], avatars = [], requests = [], response = value => ({ ok: true, json: async () => structuredClone(value) });
   const editor = document.getElementById('editor'), popover = document.getElementById('popover');
@@ -195,6 +196,16 @@ test('editor keeps version controls in group options and picker shows one family
   assert.equal(h.editor.querySelectorAll('.pao-group-options .pao-variant-config').length, 3);
   assert.ok(h.editor.querySelector('.pao-group-options .pao-version-tree'));
   h.api.mountChatPopover(h.popover); assert.equal(h.popover.querySelectorAll('.pao-variant-choice').length, 1); assert.equal(h.popover.querySelector('.pao-variant-label').textContent, 'Cat demihuman'); assert.equal(h.popover.querySelectorAll('.pao-variant-hidden').length, 3);
+});
+
+test('each new editor opens collapsed, while Expand all and current-session expansions still work', async () => {
+  const h=await harness();h.api.mountEditor(h.editor);
+  const toggles=()=>[...h.editor.querySelectorAll('.pao-collapse')];
+  assert.ok(toggles().length>0);assert.ok(toggles().every(b=>b.getAttribute('aria-expanded')==='false'));
+  assert.equal(h.requests.filter(r=>r.method==='PUT'&&r.url.includes('personaAddonOrganizer')).length,0,'opening does not rewrite saved settings');
+  h.editor.querySelector('[aria-label="Expand all groups"]').click();await h.api.saved();assert.ok(toggles().every(b=>b.getAttribute('aria-expanded')==='true'));
+  await h.api.refreshData();h.api.mountEditor(h.editor);assert.ok(toggles().every(b=>b.getAttribute('aria-expanded')==='true'),'refresh within the same open editor preserves expansion');
+  const next=await harness({layoutOverride:h.settings().personas.p});next.api.mountEditor(next.editor);assert.ok([...next.editor.querySelectorAll('.pao-collapse')].every(b=>b.getAttribute('aria-expanded')==='false'),'reopening starts collapsed despite saved expansions');
 });
 
 test('group textarea creates one native add-on, saves paragraphs, and places it before selected content', async () => {

@@ -230,6 +230,8 @@ test('reordering direct category rows retains ungrouped add-ons in other categor
 test('direct category headings collapse their editor cards and remember the state',async()=>{
   const h=await harness(withDirect());h.api.mountEditor(h.editor);
   const toggle=()=>h.editor.querySelector('[aria-label="Toggle category Main"]');
+  assert.equal(toggle().getAttribute('aria-expanded'),'false');
+  h.click(h.editor.querySelector('[aria-label="Expand all groups"]'));
   assert.equal(toggle().getAttribute('aria-expanded'),'true');h.click(toggle());
   assert.equal(toggle().getAttribute('aria-expanded'),'false');
   assert.equal(h.editor.querySelector('[data-pao-addon-id="e"]').classList.contains('pao-collapsed-item'),true);

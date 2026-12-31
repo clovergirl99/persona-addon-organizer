@@ -87,7 +87,18 @@ test('group text normalization preserves line breaks, hides its managed record, 
   assert.equal(l.groups[0].text,'Shared text.\n\n{{user}}');assert.equal(l.groups[0].baseAddonId,'baseAdult');assert.equal(l.groups[0].addonIds.includes('baseAdult'),false);assert.equal(l.ungroupedOrder.includes('baseAdult'),false);
   r.groups[0].text='';assert.equal(layout(r).groups[0].baseAddonId,undefined);
 });
-test('group text sorts before ordinary content without reordering or rewriting ordinary add-ons',()=>{
+test('group text and its choices form a block ahead of unrelated add-ons',()=>{
   const r=raw();r.groups[0].text='Group';r.groups[0].textAddonId='baseAdult';const l=layout(r),rows=[{id:'age18',content:'age',sort_order:-50,enabled:true},{id:'baseAdult',content:'Group',sort_order:9,enabled:false,outlet_name:'old'},{id:'trait',content:'trait',sort_order:0}];
-  const ordered=structuredClone(model.orderGroupTextAddons(l,rows));assert.ok(ordered[1].sort_order<-50);assert.equal(ordered[1].outlet_name,'');assert.deepEqual(ordered[0],rows[0]);assert.deepEqual(ordered[2],rows[2]);
+  const ordered=structuredClone(model.orderGroupTextAddons(l,rows));assert.deepEqual([...ordered].sort((a,b)=>a.sort_order-b.sort_order).map(a=>a.id),['baseAdult','age18','trait']);assert.equal(ordered[1].outlet_name,'');assert.equal(ordered[0].content,rows[0].content);assert.equal(ordered[2].content,rows[2].content);
+});
+test('earlier unrelated sort orders cannot separate the group text from its selected choice',()=>{
+  const r=raw();r.groups[0].text='Shared';r.groups[0].textAddonId='baseAdult';const l=layout(r);
+  const rows=[{id:'trait',sort_order:-100,content:'Other A',enabled:true},{id:'shared',sort_order:-90,content:'Other B',enabled:true},{id:'baseAdult',sort_order:0,content:'Shared',enabled:true},{id:'age18',sort_order:10,content:'18',enabled:false},{id:'age25',sort_order:20,content:'25',enabled:true}];
+  const ordered=structuredClone(model.orderGroupTextAddons(l,rows));const text=ordered.filter(a=>a.enabled).sort((a,b)=>a.sort_order-b.sort_order).map(a=>a.content).join('\n');assert.equal(text,'Shared\n25\nOther A\nOther B');
+  assert.deepEqual(structuredClone(model.orderGroupTextAddons(l,ordered)),ordered,'repeated repairs are stable');
+});
+test('several groups each keep their own text and choices together before unrelated content',()=>{
+  const r=raw();r.groups[0].text='Adult base';r.groups[0].textAddonId='baseAdult';r.groups[1].text='Teen base';r.groups[1].textAddonId='baseTeen';const l=layout(r);
+  const rows=['trait','teen','age18','baseTeen','baseAdult'].map((id,i)=>({id,content:id,enabled:true,sort_order:i}));
+  const ordered=structuredClone(model.orderGroupTextAddons(l,rows));assert.deepEqual([...ordered].sort((a,b)=>a.sort_order-b.sort_order).map(a=>a.id),['baseAdult','age18','baseTeen','teen','trait']);
 });
