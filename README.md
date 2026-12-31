@@ -2,6 +2,19 @@
 
 An independent, unofficial extension compatible with Lumiverse.
 
+## Library and inspector + compact picker (2.14.0)
+
+The Add-Ons editor now uses a category/group library and a focused inspector. On desktop, browse the library on the left and edit on the right. On mobile, choose a group, then use the back arrow to return to the library. Categories start collapsed when opening the editor. Search finds groups and individual add-ons, including add-ons placed directly in categories.
+
+- **Text & choices** holds the shared group text and the group's alphabetically sorted add-ons. Open a choice to use its existing native text, enabled-state, avatar, outlet, category/group, and trigger-tag controls. Native cards retain their original DOM parent and handlers.
+- **Images** holds the group avatar and existing nested image versions. **Rules** holds the exclusive selection set plus group rename, category, order, and delete controls.
+- **Organize** holds category creation, renaming, ordering, removal, group creation, and expand/collapse controls. **Tag bindings** is available from the library. Existing global-library and attachment actions remain available.
+- **+** creates a native add-on. When opened from a group or direct category, the new add-on is placed there.
+
+The chat picker stays inline with a compact category selector instead of wrapping category chips and a permanent expand/collapse toolbar. Extra expand/collapse actions are under **⋯**. The list height is capped on mobile, and group/family selection, age-dependent avatars, and chat-specific states continue to work.
+
+The persona page is unchanged. All new surfaces use the existing Lumiverse theme variables; no new colour palette, font, permissions, extension identifier, or storage key is introduced. Browsing the library and switching inspector tabs do not rewrite saved settings.
+
 ## Grouped prompt order and collapsed editor (2.13.1)
 
 Group text and its main choices stay together before unrelated add-ons in the native persona prompt:

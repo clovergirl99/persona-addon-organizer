@@ -67,6 +67,32 @@ test('toolbar chips filter categories and All restores every add-on', async () =
   h.click(h.chip('Uncategorized')); assert.deepEqual(h.shown(), ['d', 'e']);
   h.click(h.chip('All')); assert.deepEqual(h.shown(), ['a', 'b', 'c', 'd', 'e']);
 });
+
+test('library navigation inspects one native card without rewriting layout or reparenting it', async () => {
+  const h = await harness(); h.api.mountEditor(h.editor);
+  const before = JSON.stringify(h.server()), native = h.editor.querySelector('[data-pao-addon-id="a"]'), parent = native.parentElement;
+  const libraryButton = name => [...h.editor.querySelectorAll('.pao-library-nav button')].find(node => node.querySelector('.pao-library-nav-label')?.textContent === name);
+  assert.equal(h.editor.querySelectorAll('.pao-library-nav').length, 1);
+  h.click(libraryButton('▸ Main')); h.click(libraryButton('Ages'));
+  assert.ok(h.editor.querySelector('.pao-library-inspector .pao-group-text'));
+  assert.equal(h.editor.querySelector('.pao-library-inspector strong').textContent,'Ages');
+  h.click([...h.editor.querySelectorAll('.pao-library-choice')].find(node => node.textContent.includes('Young adult')));
+  assert.equal(native.parentElement, parent); assert.equal(native.dataset.paoLibraryCard, 'true');
+  assert.equal(h.editor.querySelectorAll('[data-pao-library-card="true"]').length,1);
+  h.click([...h.editor.querySelectorAll('.pao-library-bar button')].find(node=>node.textContent==='Organize'));
+  assert.equal(h.editor.querySelector('.pao-library-management').classList.contains('pao-library-hidden'),false);
+  await h.api.saved(); assert.equal(JSON.stringify(h.server()),before,'browsing and tabs are presentation-only');
+});
+
+test('compact category selector retains filtering and keeps bulk controls behind its options menu', async () => {
+  const h=await harness(); h.api.mountChatPopover(h.popover);
+  const select=()=>h.popover.querySelector('.pao-compact-controls select');
+  h.change(select(),'appearance'); assert.deepEqual(h.shown(),['c']);
+  assert.equal(select().value,'appearance');
+  const menu=h.popover.querySelector('.pao-compact-menu');assert.equal(menu.hidden,true);
+  h.click(h.popover.querySelector('[aria-label="Picker options"]'));assert.equal(menu.hidden,false);
+  assert.ok(menu.querySelector('[aria-label="Expand all groups"]'));
+});
 test('category collapse hides its groups and rows and survives rebuilding the native menu', async () => {
   const h = await harness(); h.api.mountChatPopover(h.popover);
   h.click([...h.popover.querySelectorAll('.pao-chat-category')].find(item => item.textContent.includes('Main')));

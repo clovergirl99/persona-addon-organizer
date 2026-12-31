@@ -320,6 +320,9 @@ function planAddonChoice(layout, addons, current, previousOrder, previousFamilie
 var SETTING_KEY = "personaAddonOrganizer:v1";
 var UNGROUPED_KEY = "__ungrouped__";
 var CSS = `
+  .pao-library-root{display:grid!important;grid-template-columns:180px minmax(0,1fr);gap:10px!important;align-items:start;isolation:isolate}.pao-library-root>*{min-width:0;box-sizing:border-box}.pao-library-hidden{display:none!important}.pao-library-bar{grid-column:1/-1;grid-row:1;order:-4000!important;display:flex;gap:6px;align-items:center}.pao-library-search{flex:1;min-width:0}.pao-library-nav{grid-column:1;grid-row:2/span 2;order:-3000!important;display:flex;flex-direction:column;gap:3px;border-right:1px solid var(--lumiverse-border);padding-right:8px;min-width:0}.pao-library-inspector{grid-column:2;grid-row:2/span 2;order:-2000!important;min-width:0}.pao-library-inspector.pao-library-addon-open{grid-row:2}.pao-library-root>[data-pao-library-card="true"]{grid-column:2;grid-row:3;order:-1000!important;min-width:0;margin:0!important}.pao-library-native-add{display:none!important}.pao-library-nav button{display:flex;align-items:center;gap:6px;width:100%;text-align:left;min-height:34px;overflow-wrap:anywhere;border-color:transparent;background:transparent}.pao-library-nav button[aria-current="true"]{border-color:var(--lumiverse-primary);background:var(--lumiverse-primary-015,var(--lumiverse-fill-subtle));color:var(--lumiverse-primary)}.pao-library-nav .pao-library-child{padding-left:22px}.pao-library-nav-label{flex:1;min-width:0}.pao-library-title{display:flex;gap:7px;align-items:center;margin-bottom:5px}.pao-library-title strong{flex:1;font-size:13px;overflow-wrap:anywhere}.pao-library-path{font-size:10px;color:var(--lumiverse-text-dim);margin-bottom:10px}.pao-library-tabs{display:flex;gap:4px;margin-bottom:12px;flex-wrap:wrap}.pao-library-tabs button{flex:1;min-height:30px}.pao-library-tabs button[aria-pressed="true"]{border-color:var(--lumiverse-primary);color:var(--lumiverse-primary);background:var(--lumiverse-primary-015,var(--lumiverse-fill-subtle))}.pao-library-choice{display:flex;align-items:center;gap:7px;width:100%;text-align:left;min-height:38px;border:0;border-bottom:1px solid var(--lumiverse-border);border-radius:0;background:transparent;color:var(--lumiverse-text);font:inherit;font-size:12px;padding:8px 4px;cursor:pointer}.pao-library-choice span:first-child{flex:1}.pao-library-back{display:none}.pao-library-inspector .pao-group-options{border:0;padding:0}.pao-library-inspector .pao-group-options>summary{display:none}.pao-library-inspector .pao-group-options-body{padding:0}.pao-library-inspector .pao-group-heading{padding:5px 0;flex-wrap:wrap}.pao-library-inspector .pao-collapse{display:none}.pao-library-inspector .pao-group-heading .pao-input{width:100%;min-width:0}.pao-library-management{grid-column:2;grid-row:2/span 2;order:-2000!important}.pao-library-management .pao-editor-tools{border:0;background:transparent;padding:0}.pao-library-management .pao-editor-tools>.pao-editor-title,.pao-library-management .pao-editor-tools>.pao-help{display:none}.pao-library-management .pao-add-group{flex-direction:column}.pao-library-management .pao-add-group .pao-input{width:100%}.pao-library-management .pao-category-row{flex-wrap:wrap}.pao-library-management .pao-category-row>.pao-input{flex-basis:100%}.pao-library-empty{padding:16px 0;color:var(--lumiverse-text-dim);font-size:12px}
+  .pao-compact-picker .pao-chat-bulk,.pao-compact-picker .pao-category-chip{display:none!important}.pao-compact-controls{display:flex;gap:6px;align-items:center;padding:5px 8px;order:1;position:sticky;top:0;background:var(--lumiverse-bg-elevated,var(--lumiverse-bg));z-index:2}.pao-compact-controls .pao-select{flex:1;min-width:0;width:0;max-width:none;min-height:30px}.pao-compact-picker .pao-chat-group{padding:6px 10px;font-size:10px}.pao-compact-picker .pao-category-filters{display:none!important}.pao-compact-picker .pao-variant-choice{padding:7px 10px}.pao-compact-picker{max-height:260px!important;overflow-y:auto!important;min-height:0!important}.pao-compact-actions{position:relative}.pao-compact-menu{display:flex;flex-direction:column;gap:4px;padding:6px 8px;order:3;background:var(--lumiverse-bg-elevated,var(--lumiverse-bg));border-bottom:1px solid var(--lumiverse-border)}.pao-compact-menu .pao-chat-bulk{display:flex!important}.pao-compact-menu[hidden]{display:none!important}
+  @media(max-width:600px){.pao-library-root{grid-template-columns:minmax(0,1fr)!important;gap:8px!important}.pao-library-nav{grid-column:1;grid-row:2;order:-3000!important;border:0;padding:0}.pao-library-root:not(.pao-library-browsing)>.pao-library-nav{display:none}.pao-library-browsing>.pao-library-inspector,.pao-library-browsing>.pao-library-management,.pao-library-browsing>[data-pao-library-card]{display:none!important}.pao-library-inspector,.pao-library-management{grid-column:1!important;grid-row:2!important}.pao-library-root>[data-pao-library-card="true"]{grid-column:1;grid-row:3}.pao-library-back{display:inline-block}.pao-library-bar .pao-input{font-size:16px}.pao-library-inspector textarea,.pao-library-inspector input,.pao-library-inspector select{font-size:16px}.pao-library-nav button,.pao-library-choice{min-height:44px}.pao-library-tabs button,.pao-library-title button{min-height:36px}.pao-compact-controls .pao-select{font-size:16px;min-height:36px}.pao-compact-picker{max-height:220px!important}}
   .pao-group-text-native-hidden{display:none!important}.pao-group-text{width:100%;min-height:100px;resize:vertical;padding:8px;border:1px solid var(--lumiverse-border);border-radius:6px;background:var(--lumiverse-bg-elevated,var(--lumiverse-bg));color:var(--lumiverse-text);font:inherit;font-size:12px;line-height:1.6;box-sizing:border-box}.pao-group-text-status{font-size:10px;color:var(--lumiverse-text-dim);white-space:pre-wrap}
   [data-pao-addon-id] .pao-order,[data-pao-addon-id] [class*="_addonDragHandle_"]{display:none!important}
 
@@ -925,6 +928,7 @@ function setup(ctx) {
           const layout = layoutFor(personaId);
           controller.editorSections.groups = new Set(collapse ? [] : [...layout.groups.map(group => group.id), '__ungrouped__']);
           controller.editorSections.categories = new Set(collapse ? [] : [...layout.categories.map(category => category.id), '__uncategorized__']);
+          if (controller.editorSections.library) controller.editorSections.library.expanded = new Set(collapse ? [] : [...layout.categories.map(category => category.id), '']);
         }
         mutateLayout(personaId, draft => {
           draft.collapsedGroupIds = collapse ? [...draft.groups.map(group => group.id), '__ungrouped__'] : [];
@@ -953,6 +957,7 @@ function setup(ctx) {
   };
   const renderGroupOptions = (body, personaId, group, order, controller, wrappers) => {
     const host = ctx.dom.inject(body, '<details class="pao-group-options"><summary>Group options &amp; avatar</summary><div class="pao-group-options-body"></div></details>', "beforeend");
+    host.dataset.paoLibraryOptions = group.id;
     host.style.order = String(order); wrappers.push(host);
     host.classList.toggle("pao-collapsed-item", controller.editorSections ? !controller.editorSections.groups.has(group.id) : layoutFor(personaId).collapsedGroupIds.includes(group.id));
     const details = host.querySelector("details") || host;
@@ -1047,6 +1052,125 @@ function setup(ctx) {
     }).sort((a, b) => b.score - a.score);
     return candidates[0] && candidates[0].score > 0 ? candidates[0].persona : null;
   };
+  // Keep React-owned cards in their original parent. Only extension-owned
+  // controls are composed into the inspector; native edits/uploads retain
+  // their own event handlers, drafts, and DOM identity.
+  const renderLibraryEditor = (body, persona, layout, pairs, sections, top, controller, wrappers) => {
+    const state = controller.editorSections.library ||= { section: '', addon: '', tab: 'text', mode: 'edit', query: '', expanded: new Set(), browsing: true };
+    const sectionKey = section => section.id || (section.direct ? 'category:' + section.categoryId : UNGROUPED_KEY);
+    let selected = sections.find(section => sectionKey(section) === state.section);
+    if (state.addon && !pairs.some(pair => pair.addon.id === state.addon)) state.addon = '';
+    if (!selected) { state.section = ''; state.addon = ''; }
+    body.classList.add('pao-library-root');
+    body.classList.toggle('pao-library-browsing', state.browsing);
+    const inject = (className) => { const host = ctx.dom.inject(body, '<div></div>', 'beforeend'); host.classList.add(className); wrappers.push(host); return host; };
+    const button = (label, action, className = 'pao-btn') => { const node = make('button', className, label); node.type = 'button'; node.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); action(); }); return node; };
+    const choose = section => { state.section = sectionKey(section); state.addon = ''; state.mode = 'edit'; state.tab = 'text'; state.browsing = false; controller.render(); };
+    const visiblePairs = pairs.filter(pair => !groupTextIds(layout).has(pair.addon.id) && !layout.variants[pair.addon.id]?.automatic);
+    const addNative = () => { const trigger = body.querySelector('button[class*="_sectionAddBtn_"]'); if (trigger) { state.awaitingAddon = true; state.mode = 'edit'; state.browsing = false; trigger.click(); } };
+    if (state.awaitingAddon) {
+      const fresh = visiblePairs.find(pair => !state.knownIds?.includes(pair.addon.id));
+      if (fresh) { state.addon = fresh.addon.id; selected = sections.find(section => section.ids.includes(state.addon)); state.section = selected ? sectionKey(selected) : UNGROUPED_KEY; state.awaitingAddon = false; }
+    }
+    state.knownIds = visiblePairs.map(pair => pair.addon.id);
+    const bar = inject('pao-library-bar');
+    const search = make('input', 'pao-input pao-library-search'); search.type = 'search'; search.placeholder = 'Find an add-on…'; search.setAttribute('aria-label', 'Find an add-on'); search.value = state.query;
+    bar.append(search, button(state.mode === 'organize' ? 'Done' : 'Organize', () => { state.mode = state.mode === 'organize' ? 'edit' : 'organize'; state.browsing = false; controller.render(); }), button('+', addNative, 'pao-btn pao-library-new'));
+    bar.lastElementChild.setAttribute('aria-label', 'New add-on');
+    const nav = inject('pao-library-nav'); nav.setAttribute('aria-label', 'Add-on library');
+    const renderNav = () => {
+      nav.replaceChildren();
+      const q = state.query.trim().toLocaleLowerCase();
+      const entry = (label, action, active, child = false, meta = '') => { const row = button('', action, 'pao-btn' + (child ? ' pao-library-child' : '')); const name = make('span', 'pao-library-nav-label', label); row.append(name); if (meta) row.append(make('span', 'pao-help', meta)); row.setAttribute('aria-current', String(active)); nav.append(row); return row; };
+      if (q) {
+        for (const section of sections.filter(item => item.name.toLocaleLowerCase().includes(q))) entry(section.name, () => choose(section), state.section === sectionKey(section));
+        for (const {addon} of visiblePairs.filter(pair => pair.addon.label.toLocaleLowerCase().includes(q))) entry(addon.label, () => { const section = sections.find(item => item.ids.includes(addon.id)); if (section) state.section = sectionKey(section); state.addon = addon.id; state.mode = 'edit'; state.browsing = false; controller.render(); }, state.addon === addon.id, true);
+        if (!nav.children.length) nav.append(make('div', 'pao-empty', 'No matching add-ons or groups.'));
+      } else {
+        const cats = [...layout.categories, {id:'',name:'Uncategorized'}];
+        for (const cat of cats) {
+          const members = sections.filter(section => (section.categoryId || '') === cat.id && (section.id || section.ids.length));
+          if (!members.length && !cat.id) continue;
+          const open = state.expanded.has(cat.id);
+          const toggle = entry((open ? '▾ ' : '▸ ') + cat.name, () => { if (open) state.expanded.delete(cat.id); else state.expanded.add(cat.id); renderNav(); }, false, false, String(members.reduce((n,s)=>n+s.ids.filter(id=>visiblePairs.some(p=>p.addon.id===id)).length,0)));
+          toggle.setAttribute('aria-expanded', String(open));
+          if (open) for (const section of members) entry(section.direct ? 'No group' : section.name, () => choose(section), state.section === sectionKey(section) && !state.addon, true);
+        }
+      }
+      entry('+ New group / category', () => { state.mode = 'organize'; state.browsing = false; controller.render(); }, false);
+      entry('Tag bindings', () => { state.mode = 'rules'; state.browsing = false; controller.render(); }, state.mode === 'rules');
+      const globalLibrary = body.querySelector('button[class*="_manageLibraryBtn_"]');
+      if (globalLibrary) entry('Global library', () => globalLibrary.click(), false);
+    };
+    renderNav();
+    search.addEventListener('input', () => { state.query = search.value; state.browsing = true; body.classList.add('pao-library-browsing'); renderNav(); });
+    // Structure management is the existing editor, available on demand rather
+    // than above every add-on. Do not alter saved category/group data on open.
+    top.classList.add('pao-library-management');
+    top.classList.toggle('pao-library-hidden', !['organize','rules'].includes(state.mode));
+    const tool = top.querySelector('.pao-editor-tools') || top;
+    for (const node of [...tool.children]) {
+      const rule = node.classList.contains('pao-bind-section');
+      node.classList.toggle('pao-library-hidden', state.mode === 'rules' ? !rule : rule);
+    }
+    for (const section of sections) {
+      const heading = body.querySelector('[data-pao-library-heading="' + CSSescape(sectionKey(section)) + '"]');
+      heading?.classList.add('pao-library-hidden');
+    }
+    const inspector = inject('pao-library-inspector');
+    inspector.classList.toggle('pao-library-hidden', state.mode !== 'edit');
+    const title = make('div', 'pao-library-title');
+    const back = button('‹', () => { state.browsing = true; state.addon = ''; controller.render(); }, 'pao-btn pao-library-back'); back.setAttribute('aria-label', 'Back to add-on library');
+    const active = visiblePairs.find(pair => pair.addon.id === state.addon);
+    title.append(back, make('strong', '', active?.addon.label || selected?.name || 'Add-on library'));
+    if (selected?.id && !active) { const options = button('⋯', () => { state.tab = 'rules'; controller.render(); }); options.setAttribute('aria-label', 'Group options'); title.append(options); }
+    inspector.append(title);
+    if (selected) inspector.append(make('div', 'pao-library-path', (layout.categories.find(cat => cat.id === selected.categoryId)?.name || 'Uncategorized') + ' / ' + (selected.direct ? 'No group' : selected.name)));
+    if (active) {
+      inspector.classList.add('pao-library-addon-open');
+      inspector.append(button('‹ ' + (selected?.name || 'Add-ons'), () => { state.addon = ''; controller.render(); }));
+    } else if (selected) {
+      const tabs = make('div', 'pao-library-tabs');
+      for (const [id,label] of [['text','Text & choices'],['images','Images'],['rules','Rules']]) { const tab = button(label, () => { state.tab = id; controller.render(); }); tab.setAttribute('aria-pressed', String(state.tab === id)); tabs.append(tab); }
+      inspector.append(tabs);
+      const options = [...body.querySelectorAll('[data-pao-library-options]')].find(node => node.dataset.paoLibraryOptions === selected.id);
+      if (options) {
+        options.classList.remove('pao-collapsed-item'); inspector.append(options);
+        const details = options.querySelector('.pao-group-options') || options; details.open = true;
+        const content = options.querySelector('.pao-group-options-body');
+        let part = 'rules';
+        for (const node of [...content.children]) {
+          if (node.querySelector('.pao-group-text')) part = 'text';
+          if (node.classList.contains('pao-avatar-tools')) part = 'images';
+          node.classList.toggle('pao-library-hidden', part !== state.tab);
+        }
+        if (state.tab === 'images') { const tree = content.querySelector('.pao-version-tree'); if (tree) tree.open = true; }
+      }
+      if (state.tab === 'rules') {
+        const heading = [...body.querySelectorAll('[data-pao-library-heading]')].find(node => node.dataset.paoLibraryHeading === sectionKey(selected));
+        if (heading) { heading.classList.remove('pao-library-hidden'); inspector.append(heading); }
+      }
+      if (state.tab === 'text') {
+        const heading = make('div','pao-library-title'); heading.append(make('strong','','Add-ons'),button('+',addNative)); inspector.append(heading);
+        for (const id of selected.ids) { const pair = visiblePairs.find(item => item.addon.id === id); if (!pair) continue; const row = button('', () => { state.addon = id; controller.render(); }, 'pao-library-choice'); row.append(make('span','',pair.card.querySelector('input[class*="_addonLabelInput_"]')?.value || pair.addon.label),make('span','','›')); inspector.append(row); }
+        if (!selected.ids.length) inspector.append(make('div','pao-empty','No add-ons in this group yet. Use + to create one.'));
+      }
+      if (!selected.id && state.tab !== 'text') inspector.append(make('div','pao-empty',state.tab === 'images' ? 'Choose an add-on to edit its avatar. Group image versions are available inside a group.' : 'Choose an add-on to edit its category and trigger tags.'));
+    } else inspector.append(make('div','pao-library-empty','Choose a category and group from the library, or find an add-on by name.'));
+    for (const pair of pairs) {
+      pair.card.classList.toggle('pao-library-hidden', state.mode !== 'edit' || pair.addon.id !== state.addon);
+      if (pair.addon.id === state.addon) { pair.card.classList.remove('pao-collapsed-item'); pair.card.dataset.paoLibraryCard = 'true'; }
+      else delete pair.card.dataset.paoLibraryCard;
+    }
+    for (const host of body.querySelectorAll(':scope > [data-pao-library-options]')) host.classList.add('pao-library-hidden');
+    for (const node of body.querySelectorAll(':scope > [class*="_sectionAddRow_"],:scope > button[class*="_sectionAddBtn_"]')) {
+      const attach = !!node.querySelector('[class*="_attachWrapper_"]');
+      node.classList.toggle('pao-library-native-add', !attach);
+      if (attach) { node.style.gridColumn = '1 / -1'; node.style.gridRow = 'auto'; }
+    }
+    if (state.mode !== 'edit') { const backTools = button('‹ Library', () => { state.mode='edit'; state.browsing=true; controller.render(); }); tool.prepend(backTools); }
+  };
+  const CSSescape = value => String(value).replace(/["\\]/g, '\\$&');
   const mountEditor = (body) => {
     const previousTextFocus = captureTextFocus(body);
     const localInputs = [...body.querySelectorAll('input[class*="_addonLabelInput_"]')];
@@ -1060,6 +1184,21 @@ function setup(ctx) {
     const views = personaAddons(persona, globals), localViews = views.filter((addon) => !addon.global), globalViews = views.filter((addon) => addon.global);
     const pairs = [...localCards.map((card, index) => ({ card, addon: localViews[index] })), ...globalCards.map((card, index) => ({ card, addon: globalViews[index] }))].filter((pair) => !!pair.addon);
     const textIds = groupTextIds(layoutFor(persona.id));
+    const library = editorSections.library;
+    if (library?.awaitingAddon) {
+      const fresh = pairs.find(pair => !library.knownIds?.includes(pair.addon.id) && !textIds.has(pair.addon.id) && !layoutFor(persona.id).variants[pair.addon.id]?.automatic);
+      if (fresh) {
+        const target = library.section;
+        library.awaitingAddon = false; library.addon = fresh.addon.id;
+        if (target && target !== UNGROUPED_KEY) mutateLayout(persona.id, draft => {
+          const id = fresh.addon.id, group = draft.groups.find(item => item.id === target);
+          draft.groups.forEach(item => { item.addonIds = item.addonIds.filter(member => member !== id); });
+          draft.ungroupedOrder = draft.ungroupedOrder.filter(member => member !== id);
+          if (group) { group.addonIds.push(id); delete draft.addonCategories[id]; }
+          else { draft.ungroupedOrder.push(id); if (target.startsWith('category:')) draft.addonCategories[id] = target.slice(9); }
+        }, 'Add-on placed in the selected group');
+      }
+    }
     for (const pair of pairs) if (textIds.has(pair.addon.id)) { pair.card.classList.add('pao-group-text-native-hidden'); pair.card.dataset.paoAddonId = pair.addon.id; pair.card.dataset.paoPersonaId = persona.id; }
     const signature = `${persona.id}|${pairs.map((pair) => `${pair.addon.id}:${pair.addon.label}`).join("|")}`;
     const existing = editorControllers.get(body);
@@ -1235,6 +1374,7 @@ function setup(ctx) {
         const collapsed = section.direct ? !editorSections.categories.has(section.categoryId) : !editorSections.groups.has(section.collapseKey);
         if (section.direct) {
           const heading = ctx.dom.inject(body, '<button class="pao-direct-category-heading" type="button"><span class="pao-direct-category-arrow" aria-hidden="true"></span><span class="pao-direct-category-name"></span></button>', 'beforeend');
+          heading.dataset.paoLibraryHeading = 'category:' + section.categoryId;
           const toggle = heading.querySelector('.pao-direct-category-heading') || heading;
           toggle.querySelector('.pao-direct-category-arrow').textContent = collapsed ? '\u25b8' : '\u25be';
           toggle.querySelector('.pao-direct-category-name').textContent = section.name;
@@ -1251,6 +1391,7 @@ function setup(ctx) {
           heading.style.order = String(-1500 + sectionIndex * 100); wrappers.push(heading);
         } else {
         const heading = ctx.dom.inject(body, '<div class="pao-group-heading"><button class="pao-btn pao-icon pao-collapse" type="button" aria-label="Toggle group"></button><input class="pao-input" aria-label="Group name"><span class="pao-group-heading-actions"><button class="pao-btn pao-icon pao-up" type="button">↑</button><button class="pao-btn pao-icon pao-down" type="button">↓</button><button class="pao-btn pao-btn-danger pao-delete" type="button">Delete</button></span></div>', "beforeend");
+        heading.dataset.paoLibraryHeading = section.id || UNGROUPED_KEY;
         heading.style.order = String(-1500 + sectionIndex * 100);
         wrappers.push(heading);
         const collapse = heading.querySelector(".pao-collapse"), nameInput = heading.querySelector(".pao-input"), up = heading.querySelector(".pao-up"), down = heading.querySelector(".pao-down"), remove = heading.querySelector(".pao-delete");
@@ -1439,6 +1580,7 @@ function setup(ctx) {
           });
         });
       });
+      renderLibraryEditor(body, persona, layout, pairs, sections, top, controller, wrappers);
       rendering = false;
       restoreTextFocus(body, textFocus);
     }, destroy() {
@@ -1454,13 +1596,16 @@ function setup(ctx) {
       }
       for (const { card } of pairs) {
         card.style.removeProperty("order");
-        card.classList.remove("pao-collapsed-item", "pao-version-native-hidden", "pao-group-text-native-hidden");
+        card.classList.remove("pao-collapsed-item", "pao-version-native-hidden", "pao-group-text-native-hidden", "pao-library-hidden");
+        delete card.dataset.paoLibraryCard;
         delete card.dataset.paoAddonId; delete card.dataset.paoPersonaId;
       }
       for (const child of [...body.children]) {
-        child.classList.remove("pao-native-section-hidden");
+        child.classList.remove("pao-native-section-hidden", "pao-library-native-add");
         child.style.removeProperty("order");
+        child.style.removeProperty('grid-column'); child.style.removeProperty('grid-row');
       }
+      body.classList.remove('pao-library-root','pao-library-browsing');
     } };
     editorControllers.set(body, controller);
     controller.render();
@@ -1710,6 +1855,22 @@ function setup(ctx) {
       const bulkHost = ctx.dom.inject(popover, '<div class="pao-chat-bulk"></div>', 'beforeend');
       bulkHost.style.order = '1'; wrappers.push(bulkHost);
       renderGroupBulkControls(bulkHost.querySelector('.pao-chat-bulk') || bulkHost, scored.persona.id, controller);
+      popover.classList.add('pao-compact-picker');
+      const compactHost = ctx.dom.inject(popover, '<div class="pao-compact-controls"><select class="pao-select" aria-label="Add-on category"></select><button class="pao-btn pao-icon" type="button" aria-label="Picker options" aria-expanded="false">⋯</button></div>', 'beforeend');
+      compactHost.style.order = '1'; wrappers.push(compactHost);
+      const compactSelect = compactHost.querySelector('select'), compactMenu = ctx.dom.inject(popover, '<div class="pao-compact-menu" hidden></div>', 'beforeend');
+      compactMenu.style.order = '3'; wrappers.push(compactMenu);
+      const menu = compactMenu.querySelector('.pao-compact-menu') || compactMenu;
+      const movedBulk = bulkHost.querySelector('.pao-chat-bulk') || bulkHost; menu.append(movedBulk);
+      const optionsButton = compactHost.querySelector('button');
+      optionsButton.addEventListener('click', () => { menu.hidden = !menu.hidden; optionsButton.setAttribute('aria-expanded', String(!menu.hidden)); });
+      for (const category of [{id:'', name:'All'}, ...categories]) {
+        const count = category.id ? countFor(category) : byId.size;
+        if (category.id === '__uncategorized__' && !count) continue;
+        const option = make('option','',category.name + ' (' + count + ')'); option.value = category.id; compactSelect.append(option);
+      }
+      compactSelect.value = selected;
+      compactSelect.addEventListener('change', () => { chatCategoryFilters.set(scored.persona.id, compactSelect.value); controller.render(); });
       if (currentLayout.categories.length) {
         const filtersHost = ctx.dom.inject(popover, '<div class="pao-category-filters" role="group" aria-label="Filter add-ons by category"></div>', "beforeend");
         const filters = filtersHost.querySelector(".pao-category-filters") || filtersHost;
@@ -1786,6 +1947,7 @@ function setup(ctx) {
         button.classList.remove("pao-collapsed-item", "pao-category-hidden", "pao-chat-addon-nested", "pao-variant-hidden");
       }
       popover.querySelectorAll(".pao-native-section-hidden").forEach((element) => element.classList.remove("pao-native-section-hidden"));
+      popover.classList.remove('pao-compact-picker');
     } };
     chatControllers.set(popover, controller);
     controller.render();
