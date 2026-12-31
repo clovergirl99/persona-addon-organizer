@@ -2,9 +2,27 @@
 
 An independent, unofficial extension compatible with Lumiverse.
 
-## Automatic group add-ons (2.12.0)
+## Group add-on text (2.13.0)
 
-In the persona add-on editor, expand a group's **Group options & avatar** and choose an **Automatic group add-on**. Create the shared add-on with Lumiverse's normal **Add add-on** button first, then select it here. Choose **None** or **Clear group add-on** to remove the assignment. The choice is saved with that persona's group layout and survives updates.
+The group add-on dropdown is replaced by **Group add-on text** inside **Group options & avatar**. Type the common description directly into this multiline field. It saves automatically after a short pause or when you leave the field; **Save group text** also saves immediately and retries an interrupted save. The status below the field reports saving, success, or a problem.
+
+While a main choice from that group is enabled, the native persona is assembled as:
+
+```text
+[main persona description]
+[group add-on text]
+[selected add-on text]
+```
+
+Paragraphs and macros such as `{{user}}` are preserved. The common text is stored as one normal persona add-on managed by the extension. Its native sort order places it before individual add-ons, so the order is used in actual `{{persona}}` prompt construction, not just the displayed editor. With several active groups, their group texts come before the individual selected add-ons. Main persona descriptions and individual add-on bodies are not rewritten or combined on disk.
+
+The managed record is edited through the group text field and hidden from the ordinary add-on list/picker. Editing reuses its ID. Clearing the field clears its content and automatic activation without deleting the reusable record. It does not get an avatar, and your existing group images and image sub-versions keep their priority. Content activates only in chats with a main choice in that group.
+
+Text drafts are also saved with the group layout before native add-on synchronization. If native creation or synchronization fails, the text remains in the field and saved layout; fix the reported issue and use **Save group text**. Existing 2.12 linked add-ons are preserved; their content appears in the field, and editing creates a managed group-text copy rather than overwriting the original linked add-on.
+
+## Earlier linked group add-ons (2.12.0)
+
+Version 2.12 used an **Automatic group add-on** dropdown. Existing assignments remain compatible, but new group content is entered directly in the 2.13 text area above.
 
 For example, assign **Adult base** to your **Adult** group. Selecting **18**, **21**, or **25** in chat enables both the age and **Adult base**. Switching to a Teen group replaces the automatic Adult base with the Teen group's assigned add-on. It applies to any new main choices added to that group later, too.
 

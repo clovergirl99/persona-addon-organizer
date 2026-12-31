@@ -3,7 +3,7 @@ import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 const source = readFileSync(new URL('../frontend.js', import.meta.url), 'utf8');
-const model = runInNewContext(source.split('// src/frontend.ts')[0] + '\n({normalizeLayout,planAddonChoice})');
+const model = runInNewContext(source.split('// src/frontend.ts')[0] + '\n({normalizeLayout,planAddonChoice,orderGroupTextAddons})');
 const ids = ['age18','age25','teen','baseAdult','baseTeen','shared','trait','image','conditional'];
 const addons = ids.map(id => ({id,enabled:false,...(['age18','age25'].includes(id)?{avatar_image_id:'adult-avatar'}:id==='baseAdult'?{avatar_image_id:'helper-avatar'}:{})}));
 const raw = () => ({groups:[
@@ -81,4 +81,13 @@ test('repeated reconciliation is stable and does not accumulate helper order ent
 test('tag automation updates a helper baseline instead of being overwritten by the old manual value',()=>{
   const l=layout(),a=plan(l,{states:{baseAdult:true}},{addonId:'age18'}),b=plan(l,a,{reconcile:true,baselineOverrides:{baseAdult:false}}),off=plan(l,b,{addonId:'age18'});
   assert.equal(b.states.baseAdult,true);assert.equal(b.groupAddons.baseAdult.enabledBefore,false);assert.equal(off.states.baseAdult,false);
+});
+test('group text normalization preserves line breaks, hides its managed record, and clears blank content',()=>{
+  const r=raw();r.groups[0].text='Shared text.\n\n{{user}}';r.groups[0].textAddonId='baseAdult';r.groups[0].addonIds.push('baseAdult');const l=layout(r);
+  assert.equal(l.groups[0].text,'Shared text.\n\n{{user}}');assert.equal(l.groups[0].baseAddonId,'baseAdult');assert.equal(l.groups[0].addonIds.includes('baseAdult'),false);assert.equal(l.ungroupedOrder.includes('baseAdult'),false);
+  r.groups[0].text='';assert.equal(layout(r).groups[0].baseAddonId,undefined);
+});
+test('group text sorts before ordinary content without reordering or rewriting ordinary add-ons',()=>{
+  const r=raw();r.groups[0].text='Group';r.groups[0].textAddonId='baseAdult';const l=layout(r),rows=[{id:'age18',content:'age',sort_order:-50,enabled:true},{id:'baseAdult',content:'Group',sort_order:9,enabled:false,outlet_name:'old'},{id:'trait',content:'trait',sort_order:0}];
+  const ordered=structuredClone(model.orderGroupTextAddons(l,rows));assert.ok(ordered[1].sort_order<-50);assert.equal(ordered[1].outlet_name,'');assert.deepEqual(ordered[0],rows[0]);assert.deepEqual(ordered[2],rows[2]);
 });

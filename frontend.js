@@ -22,6 +22,7 @@ function alphabeticalAddonIds(ids, labels) {
 }
 function normalizeLayout(value, addonIds) {
   const raw = value && typeof value === "object" ? value : {};
+  const textIds = new Set((Array.isArray(raw.groups) ? raw.groups : []).map(group => group?.textAddonId).filter(id => addonIds.includes(id)));
   const categories = [];
   const categoryIds = new Set;
   for (const item of Array.isArray(raw.categories) ? raw.categories : []) {
@@ -47,11 +48,16 @@ function normalizeLayout(value, addonIds) {
     if (!id || groupIds.has(id))
       id = `group-${groups.length + 1}`;
     groupIds.add(id);
-    const addonIdsInGroup = uniqueStrings(candidate.addonIds).filter((addonId) => known.has(addonId) && !claimed.has(addonId));
+    const addonIdsInGroup = uniqueStrings(candidate.addonIds).filter((addonId) => known.has(addonId) && !claimed.has(addonId) && !textIds.has(addonId));
     addonIdsInGroup.forEach((addonId) => claimed.add(addonId));
     const group = { id, name: typeof candidate.name === "string" && candidate.name.trim() ? candidate.name.trim() : "Untitled group", addonIds: addonIdsInGroup, categoryId: categoryIds.has(candidate.categoryId) ? candidate.categoryId : "" };
     if (typeof candidate.selectionSet === "string" && candidate.selectionSet.trim()) group.selectionSet = candidate.selectionSet.trim().slice(0, 80);
     if (typeof candidate.baseAddonId === "string" && known.has(candidate.baseAddonId)) group.baseAddonId = candidate.baseAddonId;
+    if (typeof candidate.text === 'string') group.text = candidate.text;
+    if (typeof candidate.textAddonId === 'string' && known.has(candidate.textAddonId)) {
+      group.textAddonId = candidate.textAddonId;
+      if (typeof group.text === 'string') { if (group.text.trim()) group.baseAddonId = group.textAddonId; else delete group.baseAddonId; }
+    } else if (typeof group.text === 'string') delete group.baseAddonId;
     if (candidate.avatar && typeof candidate.avatar.image_id === "string" && candidate.avatar.image_id) {
       group.avatar = { image_id: candidate.avatar.image_id, avatar_crop_image_id: typeof candidate.avatar.avatar_crop_image_id === "string" ? candidate.avatar.avatar_crop_image_id : null };
       if (candidate.avatar.members && typeof candidate.avatar.members === "object") {
@@ -60,9 +66,9 @@ function normalizeLayout(value, addonIds) {
     }
     groups.push(group);
   }
-  const ungroupedOrder = uniqueStrings(raw.ungroupedOrder).filter((addonId) => known.has(addonId) && !claimed.has(addonId));
+  const ungroupedOrder = uniqueStrings(raw.ungroupedOrder).filter((addonId) => known.has(addonId) && !claimed.has(addonId) && !textIds.has(addonId));
   for (const addonId of addonIds) {
-    if (!claimed.has(addonId) && !ungroupedOrder.includes(addonId))
+    if (!claimed.has(addonId) && !ungroupedOrder.includes(addonId) && !textIds.has(addonId))
       ungroupedOrder.push(addonId);
   }
   const addonCategories = Object.fromEntries(Object.entries(raw.addonCategories && typeof raw.addonCategories === 'object' ? raw.addonCategories : {}).filter(([id, category]) => known.has(id) && !claimed.has(id) && categoryIds.has(category)));
@@ -95,6 +101,13 @@ function normalizeLayout(value, addonIds) {
   // image-only node or a conditional version selected by the family resolver.
   for (const group of groups) if (variants[group.baseAddonId]) delete group.baseAddonId;
   return { categories, groups, ungroupedOrder, addonCategories, tagRules, collapsedGroupIds, collapsedCategoryIds, variants };
+}
+function groupTextIds(layout) { return new Set(layout.groups.map(group => group.textAddonId).filter(Boolean)); }
+function orderGroupTextAddons(layout, addons) {
+  const ids = groupTextIds(layout), ordinary = addons.filter(addon => !ids.has(addon.id));
+  const first = Math.min(0, ...ordinary.map(addon => Number.isFinite(addon.sort_order) ? addon.sort_order : 0));
+  const positions = new Map(layout.groups.filter(group => ids.has(group.textAddonId)).map((group, index) => [group.textAddonId, first - layout.groups.length + index - 1]));
+  return addons.map(addon => positions.has(addon.id) ? { ...addon, sort_order: positions.get(addon.id), outlet_name: '' } : addon);
 }
 function categorySections(layout) {
   const sections = layout.categories.map(category => ({ ...category, directIds: layout.ungroupedOrder.filter(id => layout.addonCategories?.[id] === category.id), groups: layout.groups.filter(group => group.categoryId === category.id) }));
@@ -295,6 +308,7 @@ function planAddonChoice(layout, addons, current, previousOrder, previousFamilie
 var SETTING_KEY = "personaAddonOrganizer:v1";
 var UNGROUPED_KEY = "__ungrouped__";
 var CSS = `
+  .pao-group-text-native-hidden{display:none!important}.pao-group-text{width:100%;min-height:100px;resize:vertical;padding:8px;border:1px solid var(--lumiverse-border);border-radius:6px;background:var(--lumiverse-bg-elevated,var(--lumiverse-bg));color:var(--lumiverse-text);font:inherit;font-size:12px;line-height:1.6;box-sizing:border-box}.pao-group-text-status{font-size:10px;color:var(--lumiverse-text-dim);white-space:pre-wrap}
   [data-pao-addon-id] .pao-order,[data-pao-addon-id] [class*="_addonDragHandle_"]{display:none!important}
 
   .pao-version-native-hidden{display:none!important}.pao-version-tree,.pao-version-add{margin-top:7px;border:1px solid var(--lumiverse-border);border-radius:7px;padding:6px 8px;color:var(--lumiverse-text);font-size:11px}.pao-version-tree>summary,.pao-version-add>summary{cursor:pointer;font-weight:600}.pao-version-tree-body,.pao-version-fields{display:flex;flex-direction:column;gap:7px;padding-top:8px}.pao-version-node{display:flex;flex-direction:column;gap:6px;padding:8px;border-left:3px solid var(--lumiverse-primary);border-radius:5px;background:var(--lumiverse-bg-elevated);min-width:0}.pao-version-heading{display:flex;gap:6px;align-items:center}.pao-version-heading>.pao-input{flex:1;min-width:0}.pao-version-heading>.pao-help{white-space:nowrap}.pao-version-thumb{width:32px;height:32px;object-fit:cover;border-radius:5px;flex:0 0 32px}.pao-version-file{max-width:100%;width:100%;font:inherit;color:inherit}.pao-version-node>.pao-select,.pao-version-fields>.pao-select{width:100%;max-width:100%;min-width:0}
@@ -444,6 +458,8 @@ function setup(ctx) {
   const adoptPersona = updated => { personas = personas.map(persona => persona.id === updated.id ? updated : persona); messagePersonaDetails?.invalidate(updated.id); };
   const avatarEndpoint = (personaId, addonId) => `/api/v1/personas/${encodeURIComponent(personaId)}/addons/${encodeURIComponent(addonId)}/avatar`;
   let versionEditing = false, avatarUiChain = Promise.resolve();
+  let groupTextChain = Promise.resolve(), textOrderTimer;
+  const groupTextDrafts = new Map();
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const waitFor = async (read, message, timeout = 12000) => {
@@ -467,6 +483,111 @@ function setup(ctx) {
       }
       return latest;
     }, 'Wait for the native add-on edits to finish saving, then try again.');
+  };
+  const textKey = (personaId, groupId) => personaId + ':' + groupId;
+  const reportGroupText = (key, text) => {
+    const record = groupTextDrafts.get(key); if (record) record.status = text;
+    for (const node of document.querySelectorAll('[data-pao-text-status]')) if (node.dataset.paoTextStatus === key) node.textContent = text;
+  };
+  const setNativeValue = (field, value) => {
+    const prototype = field.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+    if (setter) setter.call(field, value); else field.value = value;
+    field.dispatchEvent(new window.Event('input', { bubbles: true }));
+    field.dispatchEvent(new window.Event('change', { bubbles: true }));
+  };
+  const ensureGroupTextOrder = async personaId => {
+    const layout = layoutFor(personaId); if (!groupTextIds(layout).size) return;
+    const latest = await freshPersona(personaId), addons = latest.metadata?.addons || [], ordered = orderGroupTextAddons(layout, addons);
+    if (addons.every((addon, index) => addon.sort_order === ordered[index].sort_order && (addon.outlet_name || '') === (ordered[index].outlet_name || ''))) return;
+    adoptPersona(await fetchJson(`/api/v1/personas/${encodeURIComponent(personaId)}`, { method: 'PUT', body: JSON.stringify({ metadata: { ...latest.metadata, addons: ordered } }) }));
+  };
+  const reconcileGroupText = async personaId => {
+    const context = await resolveChatContext();
+    if (context && context.persona.id === personaId && currentChatId() === context.chat.id) {
+      const metadata = context.chat.metadata || {};
+      const plan = planAddonChoice(layoutFor(personaId), context.addons, metadata.persona_addon_states?.[personaId], metadata.persona_addon_toggle_order?.[personaId], metadata.pao_variant_choices?.[personaId], { reconcile: true }, metadata.pao_group_addons?.[personaId]);
+      await commitChoicePlan(context, plan);
+    }
+  };
+  const saveGroupText = (body, personaId, groupId, value) => {
+    const task = groupTextChain.catch(() => {}).then(async () => {
+      const key = textKey(personaId, groupId);
+      let group = layoutFor(personaId).groups.find(item => item.id === groupId);
+      if (!group) throw new Error('This group no longer exists.');
+      mutateLayout(personaId, draft => { const target = draft.groups.find(item => item.id === groupId); if (target) target.text = value; }, 'Group text saved');
+      await saveChain; if (settingsDirty) throw new Error('Group text settings could not be saved. Your text is still in the field.');
+      versionEditing = true;
+      try {
+        const initial = await waitForNativeDraft(personaId);
+        const label = 'Group text · ' + group.name + ' [' + group.id + ']';
+        let addon = (initial.metadata?.addons || []).find(item => item.id === group.textAddonId) || (initial.metadata?.addons || []).find(item => typeof item.label === 'string' && item.label.startsWith('Group text · ') && item.label.endsWith('[' + group.id + ']') && item.enabled === false);
+        if (!addon && !value.trim()) { await ensureGroupTextOrder(personaId); await reconcileGroupText(personaId); const draft = groupTextDrafts.get(key); if (draft?.value === value) draft.saved = value; return; }
+        if (body?.isConnected) {
+          let card = addon ? nativeCardFor(personaId, addon.id) : null;
+          if (!addon) {
+            const add = body.querySelector('button[class*="_sectionAddBtn_"]');
+            if (!add || add.disabled) throw new Error('Group text is saved. Reopen the native Add-Ons editor and use Save group text to finish adding it.');
+            const before = new Set(body.querySelectorAll('input[class*="_addonLabelInput_"]'));
+            add.click();
+            const input = await waitFor(() => [...body.querySelectorAll('input[class*="_addonLabelInput_"]')].find(item => !before.has(item)), 'The group text add-on could not be created.');
+            card = input.closest('[class*="_addonCard_"]');
+            setNativeValue(input, label); await paint();
+            const toggle = card.querySelector('button[class*="_addonToggle_"]');
+            if (toggle && [...toggle.classList].some(name => name.includes('_addonToggleActive_'))) { toggle.click(); await paint(); }
+          }
+          if (!card) throw new Error('Group text is saved. Reopen this persona’s Add-Ons editor to finish syncing it.');
+          const nativeToggle = card.querySelector('button[class*="_addonToggle_"]');
+          if (nativeToggle && [...nativeToggle.classList].some(name => name.includes('_addonToggleActive_'))) { nativeToggle.click(); await paint(); }
+          const field = card.querySelector('textarea[class*="_addonContent_"]');
+          if (!field) throw new Error('The native group text field is unavailable. Reopen Add-Ons and retry.');
+          setNativeValue(field, value); await paint();
+          const updated = await waitFor(async () => {
+            const next = await freshPersona(personaId);
+            return next.metadata?.addons?.some(item => (addon ? item.id === addon.id : item.label === label) && item.content === value && item.enabled === false) ? next : null;
+          }, 'Group text has not finished saving. Your text is kept; use Save group text to retry.');
+          addon = updated.metadata.addons.find(item => addon ? item.id === addon.id : item.label === label);
+          card.dataset.paoAddonId = addon.id; card.dataset.paoPersonaId = personaId;
+          card.classList.add('pao-group-text-native-hidden');
+        } else {
+          // A blur save can finish after the editor closes. Read and merge the
+          // latest metadata, preserving all ordinary add-ons and persona fields.
+          await pause(400);
+          const latest = await freshPersona(personaId);
+          addon = (latest.metadata?.addons || []).find(item => item.id === addon?.id) || { id: ctx.uuid.v4(), label, enabled: false, sort_order: 0 };
+          const rows = (latest.metadata?.addons || []).filter(item => item.id !== addon.id);
+          addon = { ...addon, content: value, enabled: false, outlet_name: '' };
+          adoptPersona(await fetchJson(`/api/v1/personas/${encodeURIComponent(personaId)}`, { method: 'PUT', body: JSON.stringify({ metadata: { ...latest.metadata, addons: [...rows, addon] } }) }));
+        }
+        mutateLayout(personaId, draft => { const target = draft.groups.find(item => item.id === groupId); if (target) { target.textAddonId = addon.id; target.baseAddonId = addon.id; } }, 'Group text add-on saved');
+        await saveChain; if (settingsDirty) throw new Error('The group text was saved, but its group link needs saving again.');
+        await ensureGroupTextOrder(personaId);
+      } finally { versionEditing = false; queueScan(); }
+      await reconcileGroupText(personaId);
+      const record = groupTextDrafts.get(key); if (record?.value === value) record.saved = value;
+    });
+    groupTextChain = task.catch(() => {}); return task;
+  };
+  const flushGroupText = key => {
+    const record = groupTextDrafts.get(key); if (!record) return;
+    clearTimeout(record.timer); record.timer = undefined;
+    if (record.running) return record.promise.then(() => record.saved === record.value ? undefined : flushGroupText(key));
+    if (record.saved === record.value) { reportGroupText(key, 'Saved'); return; }
+    const value = record.value; record.running = true; reportGroupText(key, 'Saving…');
+    record.promise = saveGroupText(record.body, record.personaId, record.groupId, value).then(() => reportGroupText(key, record.value === value ? 'Saved' : 'Saving latest text…')).catch(error => reportGroupText(key, error.message + ' Use Save group text to retry.')).finally(() => {
+      record.running = false;
+      if (!destroyed && record.value !== value) return flushGroupText(key);
+    });
+    return record.promise;
+  };
+  const captureTextFocus = body => {
+    const field = document.activeElement;
+    return field?.matches?.('.pao-group-text') && body.contains(field) ? { key: field.dataset.paoTextKey, start: field.selectionStart, end: field.selectionEnd } : null;
+  };
+  const restoreTextFocus = (body, focus) => {
+    if (!focus) return;
+    const field = [...body.querySelectorAll('.pao-group-text')].find(item => item.dataset.paoTextKey === focus.key);
+    if (field) { field.focus({ preventScroll: true }); field.setSelectionRange?.(focus.start, focus.end); }
   };
   const nativeImageBusy = personaId => [...document.querySelectorAll('[data-pao-addon-id]')].some(card => card.dataset.paoPersonaId === personaId && card.querySelector('button[class*="_addonAvatarBtn_"]:disabled'));
   const uploadVersionImage = (personaId, addonId, file, expectedImageId) => {
@@ -655,8 +776,10 @@ function setup(ctx) {
     choicePending++;
     const task = choiceChain.then(async () => {
       if (destroyed || currentChatId() !== chatId) throw new Error("The active chat changed. Choose the add-on again.");
+      await groupTextChain;
       const context = await resolveChatContext();
       if (!context || context.chat.id !== chatId || context.persona.id !== personaId || currentChatId() !== chatId) throw new Error("The active persona or chat changed. Choose the add-on again.");
+      await ensureGroupTextOrder(personaId);
       const metadata = context.chat.metadata || {}, layout = layoutFor(personaId);
       const plan = planAddonChoice(layout, context.addons, metadata.persona_addon_states?.[personaId], metadata.persona_addon_toggle_order?.[personaId], metadata.pao_variant_choices?.[personaId], action, metadata.pao_group_addons?.[personaId]);
       return await commitChoicePlan(context, plan);
@@ -823,22 +946,20 @@ function setup(ctx) {
     input.setAttribute("aria-label", "Exclusive selection set for " + group.name);
     label.append(input); content.append(label, make("div", "pao-help", "Give Adult, Teen and Child the same set name (Age). Choosing an add-on in one group then turns off the other ages in that set."));
     input.addEventListener("change", () => { mutateLayout(personaId, draft => { const target = draft.groups.find(item => item.id === group.id); if (target) { if (input.value.trim()) target.selectionSet = input.value.trim(); else delete target.selectionSet; } }, "Selection set saved"); });
-    const baseLabel = make('label', 'pao-option-label', 'Automatic group add-on'), baseRow = make('div', 'pao-avatar-tools'), baseSelect = make('select', 'pao-select'), baseClear = make('button', 'pao-btn', 'Clear group add-on');
-    baseSelect.setAttribute('aria-label', 'Automatic group add-on for ' + group.name);
-    const noBase = make('option', '', 'None — no additional add-on'); noBase.value = ''; baseSelect.append(noBase);
-    for (const addon of addonsFor(personaId).filter(item => !layoutFor(personaId).variants[item.id]).sort((a,b) => a.label.localeCompare(b.label, undefined, {sensitivity:'base',numeric:true}))) {
-      const option = make('option', '', addonPath(personaId, addon.id)); option.value = addon.id; baseSelect.append(option);
-    }
-    baseSelect.value = group.baseAddonId || ''; baseClear.type = 'button'; baseClear.disabled = !group.baseAddonId;
-    const saveBase = () => {
-      const id = baseSelect.value;
-      mutateLayout(personaId, draft => { const target = draft.groups.find(item => item.id === group.id); if (target) { if (id) target.baseAddonId = id; else delete target.baseAddonId; } }, id ? 'Group add-on assigned' : 'Group add-on cleared');
-      baseClear.disabled = !id;
-    };
-    baseSelect.addEventListener('change', saveBase);
-    baseClear.addEventListener('click', () => { baseSelect.value = ''; saveBase(); });
-    baseRow.append(baseSelect, baseClear); baseLabel.append(baseRow);
-    content.append(baseLabel, make('div', 'pao-help', 'Adds this add-on whenever a main choice in this group is on. It turns off when the last choice is off, unless it was already on manually. The same add-on can serve several groups. Group avatars and image sub-versions keep priority.'));
+    const key = textKey(personaId, group.id), stored = personas.find(item => item.id === personaId)?.metadata?.addons || [];
+    const linked = stored.find(item => item.id === (group.textAddonId || group.baseAddonId)) || globals.find(item => item.id === group.baseAddonId);
+    if (!groupTextDrafts.has(key)) groupTextDrafts.set(key, { personaId, groupId: group.id, body, value: group.text ?? linked?.content ?? '', saved: group.textAddonId ? linked?.content : typeof group.text === 'string' && group.text ? undefined : group.text ?? linked?.content ?? '', running: false, status: '' });
+    const draft = groupTextDrafts.get(key); draft.body = body;
+    const canonical = group.text ?? linked?.content ?? '';
+    if (!draft.running && !draft.timer && draft.value === draft.saved && draft.value !== canonical) { draft.value = canonical; draft.saved = group.textAddonId ? linked?.content : canonical; }
+    const textLabel = make('label', 'pao-option-label', 'Group add-on text'), textField = make('textarea', 'pao-group-text');
+    textField.rows = 4; textField.value = draft.value; textField.placeholder = 'Text to add before any choice from this group…'; textField.setAttribute('aria-label', 'Group add-on text for ' + group.name); textField.dataset.paoTextKey = key;
+    const textStatus = make('div', 'pao-group-text-status', draft.status || 'Saves automatically'); textStatus.dataset.paoTextStatus = key; textStatus.setAttribute('role', 'status');
+    const saveText = make('button', 'pao-btn', 'Save group text'); saveText.type = 'button';
+    const queueText = () => { draft.value = textField.value; reportGroupText(key, 'Unsaved changes…'); clearTimeout(draft.timer); draft.timer = setTimeout(() => flushGroupText(key), 500); };
+    textField.addEventListener('input', queueText); textField.addEventListener('blur', () => flushGroupText(key)); saveText.addEventListener('click', () => { draft.value = textField.value; if (!layoutFor(personaId).groups.find(item => item.id === group.id)?.textAddonId && draft.value.trim()) draft.saved = undefined; flushGroupText(key); });
+    textLabel.append(textField); content.append(textLabel, make('div', 'pao-help', 'Main persona description → this group text → your selected add-on. Applies while a main choice in this group is on. Leave blank to add no group text.'), textStatus, saveText);
+    if (typeof group.text === 'string' && draft.value !== draft.saved && !draft.running && !draft.timer) draft.timer = setTimeout(() => flushGroupText(key), 500);
     const row = make("div", "pao-avatar-tools"), upload = make("button", "pao-btn", "Upload group avatar"), file = make("input"), source = make("select", "pao-select"), use = make("button", "pao-btn", "Use avatar"), clear = make("button", "pao-btn", "Clear group avatar"), status = make("div", "pao-status", group.avatar ? "Group avatar assigned" : "No group avatar assigned");
     file.type = "file"; file.accept = "image/*"; file.hidden = true;
     file.setAttribute("aria-label", "Upload avatar for " + group.name);
@@ -909,6 +1030,7 @@ function setup(ctx) {
     return candidates[0] && candidates[0].score > 0 ? candidates[0].persona : null;
   };
   const mountEditor = (body) => {
+    const previousTextFocus = captureTextFocus(body);
     const localInputs = [...body.querySelectorAll('input[class*="_addonLabelInput_"]')];
     const localCards = localInputs.map((input) => input.closest('[class*="_addonCard_"]')).filter((card) => !!card);
     const globalCards = [...body.querySelectorAll('[class*="_addonCardGlobal_"]')];
@@ -917,6 +1039,8 @@ function setup(ctx) {
       return;
     const views = personaAddons(persona, globals), localViews = views.filter((addon) => !addon.global), globalViews = views.filter((addon) => addon.global);
     const pairs = [...localCards.map((card, index) => ({ card, addon: localViews[index] })), ...globalCards.map((card, index) => ({ card, addon: globalViews[index] }))].filter((pair) => !!pair.addon);
+    const textIds = groupTextIds(layoutFor(persona.id));
+    for (const pair of pairs) if (textIds.has(pair.addon.id)) { pair.card.classList.add('pao-group-text-native-hidden'); pair.card.dataset.paoAddonId = pair.addon.id; pair.card.dataset.paoPersonaId = persona.id; }
     const signature = `${persona.id}|${pairs.map((pair) => `${pair.addon.id}:${pair.addon.label}`).join("|")}`;
     const existing = editorControllers.get(body);
     if (existing) {
@@ -929,6 +1053,7 @@ function setup(ctx) {
     const wrappers = [];
     let rendering = false;
     const controller = { signature, wrappers, render() {
+      const textFocus = captureTextFocus(body);
       if (rendering || !body.isConnected)
         return;
       rendering = true;
@@ -1020,7 +1145,7 @@ function setup(ctx) {
           createGroup(event);
       });
       const bindTag = top.querySelector(".pao-bind-tag"), bindAddon = top.querySelector(".pao-bind-addon"), bindButton = top.querySelector(".pao-bind-button"), bindRules = top.querySelector(".pao-bind-rules");
-      for (const addon of views) {
+      for (const addon of views.filter(item => !groupTextIds(layout).has(item.id))) {
         const option = make("option", "", addon.label);
         option.value = addon.id;
         bindAddon.append(option);
@@ -1293,6 +1418,7 @@ function setup(ctx) {
         });
       });
       rendering = false;
+      restoreTextFocus(body, textFocus);
     }, destroy() {
       for (const wrapper of wrappers) for (const details of wrapper.querySelectorAll("details[data-pao-option-key]")) {
         if (details.open) expandedEditorOptions.add(details.dataset.paoOptionKey); else expandedEditorOptions.delete(details.dataset.paoOptionKey);
@@ -1306,7 +1432,7 @@ function setup(ctx) {
       }
       for (const { card } of pairs) {
         card.style.removeProperty("order");
-        card.classList.remove("pao-collapsed-item", "pao-version-native-hidden");
+        card.classList.remove("pao-collapsed-item", "pao-version-native-hidden", "pao-group-text-native-hidden");
         delete card.dataset.paoAddonId; delete card.dataset.paoPersonaId;
       }
       for (const child of [...body.children]) {
@@ -1316,6 +1442,8 @@ function setup(ctx) {
     } };
     editorControllers.set(body, controller);
     controller.render();
+    for (const pair of pairs) if (textIds.has(pair.addon.id)) { pair.card.classList.add('pao-group-text-native-hidden'); pair.card.dataset.paoAddonId = pair.addon.id; pair.card.dataset.paoPersonaId = persona.id; }
+    restoreTextFocus(body, previousTextFocus);
   };
   const mountProfileBindings = (section) => {
     const editor = section.closest('[class*="_editor_"]'), mount = editor?.querySelector('[data-spindle-mount="persona_editor_tab"][data-spindle-scope^="persona-editor:"]'), personaId = mount?.dataset.spindleScope?.split(":")[1] || "", persona = personas.find((item) => item.id === personaId);
@@ -1526,6 +1654,7 @@ function setup(ctx) {
       popover.querySelectorAll(':scope > [class*="_popDivider_"],:scope > [class*="_quickSetName_"]').forEach((element) => element.classList.add("pao-native-section-hidden"));
       const states = effectiveChatStates(scored.persona.id, scored.views);
       const desired = chatSnapshots.get(currentChatId())?.metadata?.pao_variant_choices?.[scored.persona.id];
+      for (const id of groupTextIds(currentLayout)) { byId.get(id)?.classList.add('pao-variant-hidden'); byId.delete(id); }
       for (const [id, rule] of Object.entries(currentLayout.variants)) if (rule.automatic) { byId.get(id)?.classList.add("pao-variant-hidden"); byId.delete(id); }
       for (const family of variantFamilies(currentLayout).filter(family => !family.automatic)) {
         const native = family.ids.filter(id => byId.has(id));
@@ -1552,7 +1681,7 @@ function setup(ctx) {
       chatCategoryFilters.set(scored.persona.id, selected);
       const countFor = category => (category.directIds || []).filter(id => byId.has(id)).length + category.groups.reduce((count, group) => count + group.addonIds.filter(id => byId.has(id)).length, 0);
       for (const { button, addon } of pairs) {
-        button.classList.toggle("pao-variant-hidden", !!currentLayout.variants[addon.id]);
+        button.classList.toggle("pao-variant-hidden", !!currentLayout.variants[addon.id] || groupTextIds(currentLayout).has(addon.id));
         button.classList.add("pao-category-hidden");
         button.classList.toggle("pao-chat-addon-nested", currentLayout.categories.length > 0);
       }
@@ -1723,6 +1852,7 @@ function setup(ctx) {
       const context = await resolveChatContext(true);
       if (!context || destroyed || currentChatId() !== context.chat.id || choicePending) return;
       const { chat, persona, addons } = context, metadata = chat.metadata || {};
+      if (groupTextIds(layoutFor(persona.id)).size) await ensureGroupTextOrder(persona.id);
       const layout = normalizeLayout(settings.personas[persona.id], addons.map(addon => addon.id));
       chatSnapshots.set(chat.id, chat); queueScan();
       const tagged = context.character ? resolveTagRuleStates(layout, context.character.tags || []) : {};
@@ -1784,6 +1914,19 @@ function setup(ctx) {
     }
   });
   disposers.push(() => messagePersonaDetails.destroy());
+  const repairTextOrderAfterNativeEdit = event => {
+    if (versionEditing || destroyed || event.target?.closest?.('[data-spindle-ext]')) return;
+    const card = event.target?.closest?.('[data-pao-addon-id]'), personaId = card?.dataset.paoPersonaId;
+    if (!personaId || !groupTextIds(layoutFor(personaId)).size) return;
+    clearTimeout(textOrderTimer);
+    textOrderTimer = setTimeout(() => {
+      const task = groupTextChain.then(async () => { await waitForNativeDraft(personaId); await ensureGroupTextOrder(personaId); });
+      groupTextChain = task.catch(error => notice('Group text order could not be saved: ' + error.message));
+    }, 700);
+  };
+  document.addEventListener?.('input', repairTextOrderAfterNativeEdit, true);
+  document.addEventListener?.('click', repairTextOrderAfterNativeEdit, true);
+  disposers.push(() => { document.removeEventListener?.('input', repairTextOrderAfterNativeEdit, true); document.removeEventListener?.('click', repairTextOrderAfterNativeEdit, true); clearTimeout(textOrderTimer); for (const record of groupTextDrafts.values()) clearTimeout(record.timer); });
   const observer = new MutationObserver(queueScan);
   observer.observe(document.body, { childList: true, subtree: true });
   disposers.push(() => observer.disconnect());

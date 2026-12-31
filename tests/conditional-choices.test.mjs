@@ -73,7 +73,7 @@ async function harness({ catAvatar = true, bound = false, groupBase = false } = 
     get() { return this.querySelector('option[selected]')?.value ?? this.querySelector('option')?.value ?? ''; },
     set(value) { for (const option of this.querySelectorAll('option')) option.toggleAttribute('selected', option.value === value); }
   });
-  let persona = { id: 'p', name: 'Test', metadata: { untouched: 'keep', addons: ids.filter(id => id !== 'catTeen').map(id => ({ id, label: id, content: 'text:' + id, enabled: false,
+  let persona = { id: 'p', name: 'Test', description: 'Main persona description.', metadata: { untouched: 'keep', addons: ids.filter(id => id !== 'catTeen').map(id => ({ id, label: id, content: 'text:' + id, enabled: false,
     ...(['adult25', 'adult30'].includes(id) ? { avatar_image_id: 'adult-image' } : id === 'catAdult' && catAvatar ? { avatar_image_id: 'adult-cat-image' } : {}) })), attached_global_addons: [{ id: 'catTeen', enabled: false, avatar_image_id: 'teen-cat-image' }] } };
   const globals = [{ id: 'catTeen', label: 'catTeen', content: 'teen cat' }];
   let settings = { version: 1, personas: { p: rawLayout() } }, failPatch = false, nextRead = false, heldRead;
@@ -85,14 +85,27 @@ async function harness({ catAvatar = true, bound = false, groupBase = false } = 
     const card = document.createElement('div'); card.className = id === 'catTeen' ? '_addonCardGlobal_test' : '_addonCard_test';
     if (id !== 'catTeen') { const input = document.createElement('input'); input.className = '_addonLabelInput_test'; input.value = id; card.append(input); }
     editor.append(card);
+    if (id !== 'catTeen') {
+      const content = document.createElement('textarea'); content.className = '_addonContent_test'; content.value = 'text:' + id; card.append(content);
+      content.addEventListener('input', () => { persona.metadata.addons.find(a => a.id === id).content = content.value; });
+    }
     const row = document.createElement('button'); row.className = '_popRowBtn_test'; row.dataset.addon = id;
     row.innerHTML = '<span class="_personaMain_test"><span>' + id + '</span></span>'; popover.append(row);
   }
+  const add = document.createElement('button'); add.className = '_sectionAddBtn_test'; editor.append(add);
+  add.onclick = () => {
+    const addon = { id: 'group-text-' + persona.metadata.addons.length, label: '', content: '', enabled: true, sort_order: persona.metadata.addons.length }; persona.metadata.addons.push(addon);
+    const card = document.createElement('div'); card.className = '_addonCard_test';
+    const label = document.createElement('input'); label.className = '_addonLabelInput_test'; label.addEventListener('input', () => { persona.metadata.addons.find(a => a.id === addon.id).label = label.value; });
+    const content = document.createElement('textarea'); content.className = '_addonContent_test'; content.addEventListener('input', () => { persona.metadata.addons.find(a => a.id === addon.id).content = content.value; });
+    const toggle = document.createElement('button'); toggle.className = '_addonToggle_test _addonToggleActive_test'; toggle.onclick = () => { const row = persona.metadata.addons.find(a => a.id === addon.id); row.enabled = !row.enabled; toggle.classList.toggle('_addonToggleActive_test', row.enabled); };
+    card.append(label, content, toggle); editor.append(card);
+  };
   let uuid = 0;
   const ctx = { uuid: { v4: () => 'uuid-' + (++uuid) }, dom: { addStyle: () => () => {},
     inject(target, html, position) { const el = document.createElement('div'); el.dataset.spindleExt = 'persona_addon_organizer'; el.innerHTML = html; target.insertAdjacentElement(position, el); return el; }, uninject: el => el.remove()
   }, ui: { showConfirm: async () => ({ confirmed: true }) } };
-  const context = { ctx, document, window, console, structuredClone, FormData, Blob, requestAnimationFrame: () => {}, CustomEvent: window.CustomEvent,
+  const context = { ctx, document, window, console, structuredClone, FormData, Blob, setTimeout, clearTimeout, requestAnimationFrame: () => {}, CustomEvent: window.CustomEvent,
     fetch: async (url, init = {}) => {
       requests.push({url,method:init.method || 'GET'});
       if (url.includes('personaAddonOrganizer')) { if (init.method === 'PUT') settings = JSON.parse(init.body).value; return response({ value: settings }); }
@@ -113,14 +126,14 @@ async function harness({ catAvatar = true, bound = false, groupBase = false } = 
         else { const image = init.method === 'POST' ? { image_id: 'uploaded-image', avatar_crop_image_id: null } : JSON.parse(init.body); item.avatar_image_id = image.image_id; if (image.avatar_crop_image_id) item.avatar_crop_image_id = image.avatar_crop_image_id; else delete item.avatar_crop_image_id; }
         return response(persona);
       }
-      if (url === '/api/v1/personas/p') return response(persona);
+      if (url === '/api/v1/personas/p') { if (init.method === 'PUT') { const patch = JSON.parse(init.body); persona = {...persona,...patch}; } return response(persona); }
       if (url.startsWith('/api/v1/personas')) return response([persona]);
       if (url.startsWith('/api/v1/global-addons')) return response(globals);
       if (url === '/api/v1/characters/c') return response({ id: 'c', tags: [] });
       return response([]);
     }
   };
-  const code = source.replace('  const observer = new MutationObserver(queueScan);', '  globalThis.api = {refreshData,mountEditor,mountChatPopover,chooseAddon,bindGroupAvatar,clearGroupAvatar,applyTagAutomation,waitForNativeDraft,layoutFor,mutateLayout,choicesSettled:()=>choiceChain,saved:()=>saveChain}; return;\n  const observer = new MutationObserver(queueScan);').replace(/export\s*\{\s*setup\s*\};?\s*$/, '');
+  const code = source.replace('  const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));', '  const paint = () => Promise.resolve();').replace('  const repairTextOrderAfterNativeEdit = event => {', '  globalThis.api = {refreshData,mountEditor,mountChatPopover,chooseAddon,bindGroupAvatar,clearGroupAvatar,applyTagAutomation,waitForNativeDraft,layoutFor,mutateLayout,saveGroupText,flushGroupText,ensureGroupTextOrder,choicesSettled:()=>choiceChain,saved:()=>saveChain,textSaved:()=>groupTextChain}; return;\n  const repairTextOrderAfterNativeEdit = event => {').replace(/export\s*\{\s*setup\s*\};?\s*$/, '');
   runInNewContext(code + '\nsetup(ctx);', context); await context.api.refreshData(); await new Promise(resolve => setImmediate(resolve));
   const avatar = () => { const rows = [...persona.metadata.addons, ...persona.metadata.attached_global_addons], m = chats['chat-1'].metadata; for (const id of [...m.persona_addon_toggle_order.p].reverse()) { const row = rows.find(a => a.id === id); if (row?.avatar_image_id && m.persona_addon_states.p[id]) return row.avatar_image_id; } return null; };
   return { api: context.api, document, window, editor, popover, writes, avatars, requests, chats, avatar, persona: () => structuredClone(persona), settings: () => structuredClone(settings),
@@ -184,18 +197,58 @@ test('editor keeps version controls in group options and picker shows one family
   h.api.mountChatPopover(h.popover); assert.equal(h.popover.querySelectorAll('.pao-variant-choice').length, 1); assert.equal(h.popover.querySelector('.pao-variant-label').textContent, 'Cat demihuman'); assert.equal(h.popover.querySelectorAll('.pao-variant-hidden').length, 3);
 });
 
-test('group base selector saves and reloads its assignment and clearing restores automatic state', async () => {
+test('group textarea creates one native add-on, saves paragraphs, and places it before selected content', async () => {
   const h=await harness();h.api.mountEditor(h.editor);
-  let select=h.editor.querySelector('[aria-label="Automatic group add-on for Adult"]');
-  assert.ok(select);assert.equal([...select.querySelectorAll('option')].some(o=>o.value==='catAdult'),false,'conditional versions are not supplemental choices');
-  select.value='shy';select.dispatchEvent(new h.window.Event('change'));await h.api.saved();
-  for(let i=0;i<4;i++)await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(h.settings().personas.p.groups[0].baseAddonId,'shy');
-  assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p.shy,true);
-  await h.api.refreshData();h.api.mountEditor(h.editor);select=h.editor.querySelector('[aria-label="Automatic group add-on for Adult"]');assert.equal(select.value,'shy');
-  const options=select.closest('.pao-group-options-body');[...options.querySelectorAll('button')].find(b=>b.textContent==='Clear group add-on').click();await h.api.saved();
-  for(let i=0;i<4;i++)await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(h.settings().personas.p.groups[0].baseAddonId,undefined);assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p.shy,false);
+  assert.equal(h.editor.querySelector('[aria-label="Automatic group add-on for Adult"]'),null);
+  let field=h.editor.querySelector('[aria-label="Group add-on text for Adult"]');assert.ok(field);
+  const text='Adult group description.\n\nSecond paragraph with {{user}}.';
+  field.value=text;field.dispatchEvent(new h.window.Event('input'));await h.api.flushGroupText('p:adult');
+  const group=h.settings().personas.p.groups[0],addon=h.persona().metadata.addons.find(a=>a.id===group.textAddonId);
+  assert.equal(group.text,text);assert.equal(group.baseAddonId,addon.id);assert.equal(addon.content,text);assert.equal(addon.enabled,false);
+  assert.ok(addon.sort_order<Math.min(...h.persona().metadata.addons.filter(a=>a.id!==addon.id).map(a=>a.sort_order||0)));
+  await h.api.applyTagAutomation();assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p[addon.id],true);
+  const active=h.chats['chat-1'].metadata.persona_addon_states.p;
+  const composed=[h.persona().description,...h.persona().metadata.addons.filter(a=>active[a.id]??a.enabled).sort((a,b)=>(a.sort_order||0)-(b.sort_order||0)).map(a=>a.content)].join('\n');
+  assert.equal(composed,'Main persona description.\n'+text+'\ntext:adult25');
+  await h.api.refreshData();h.api.mountEditor(h.editor);field=h.editor.querySelector('[aria-label="Group add-on text for Adult"]');assert.equal(field.value,text);
+  field.value='Changed group text.';field.dispatchEvent(new h.window.Event('input'));await h.api.flushGroupText('p:adult');
+  assert.equal(h.persona().metadata.addons.filter(a=>a.label.includes('Group text')).length,1);assert.equal(h.persona().metadata.addons.find(a=>a.id===addon.id).content,'Changed group text.');
+  field.value='';field.dispatchEvent(new h.window.Event('input'));await h.api.flushGroupText('p:adult');await h.api.applyTagAutomation();
+  assert.equal(h.persona().metadata.addons.find(a=>a.id===addon.id).content,'');assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p[addon.id],false);
+});
+
+test('rapid group typing retains the final text and creates only one managed add-on', async () => {
+  const h=await harness();h.api.mountEditor(h.editor);const field=h.editor.querySelector('[aria-label="Group add-on text for Adult"]');
+  field.value='First draft';field.dispatchEvent(new h.window.Event('input'));const first=h.api.flushGroupText('p:adult');
+  field.value='The final edited group text.\n\nKeep paragraphs.';field.dispatchEvent(new h.window.Event('input'));await first;await h.api.flushGroupText('p:adult');
+  const group=h.settings().personas.p.groups[0];assert.equal(group.text,field.value);assert.equal(h.persona().metadata.addons.find(a=>a.id===group.textAddonId).content,field.value);assert.equal(h.persona().metadata.addons.filter(a=>a.label.includes('Group text')).length,1);
+});
+
+test('saved group text can finish after closing the editor and does not change the main description', async () => {
+  const h=await harness();h.editor.remove();await h.api.saveGroupText(h.editor,'p','adult','Text saved after closing.');
+  const group=h.settings().personas.p.groups[0],addon=h.persona().metadata.addons.find(a=>a.id===group.textAddonId);assert.equal(addon.content,'Text saved after closing.');assert.equal(addon.enabled,false);assert.equal(h.persona().description,'Main persona description.');assert.equal(h.persona().metadata.untouched,'keep');
+});
+
+test('a failed native creation preserves the text and retry does not require retyping', async () => {
+  const h=await harness();h.api.mountEditor(h.editor);const add=h.editor.querySelector('._sectionAddBtn_test');add.remove();const field=h.editor.querySelector('[aria-label="Group add-on text for Adult"]');
+  field.value='Never lose this text.';field.dispatchEvent(new h.window.Event('input'));await h.api.flushGroupText('p:adult');assert.equal(h.settings().personas.p.groups[0].text,field.value);assert.equal(h.persona().metadata.addons.some(a=>a.label.includes('Group text')),false);
+  h.editor.append(add);await h.api.flushGroupText('p:adult');assert.equal(h.persona().metadata.addons.filter(a=>a.label.includes('Group text')).length,1);
+});
+
+test('managed text does not appear as a separate ungrouped choice or editor card', async () => {
+  const h=await harness();h.api.mountEditor(h.editor);await h.api.saveGroupText(h.editor,'p','adult','Group text');await h.api.refreshData();h.api.mountEditor(h.editor);
+  const id=h.settings().personas.p.groups[0].textAddonId,layout=h.api.layoutFor('p');assert.equal(layout.ungroupedOrder.includes(id),false);assert.ok(layout.groups.every(g=>!g.addonIds.includes(id)));assert.ok(h.editor.querySelector('[data-pao-addon-id="'+id+'"]').classList.contains('pao-group-text-native-hidden'));
+});
+
+test('saving a legacy linked add-on copies its text without rewriting the original', async () => {
+  const h=await harness({groupBase:true});h.api.mountEditor(h.editor);const field=h.editor.querySelector('[aria-label="Group add-on text for Adult"]');assert.equal(field.value,'text:shy');
+  [...field.closest('.pao-group-options-body').querySelectorAll('button')].find(b=>b.textContent==='Save group text').click();await h.api.flushGroupText('p:adult');
+  const group=h.settings().personas.p.groups[0];assert.notEqual(group.textAddonId,'shy');assert.equal(h.persona().metadata.addons.find(a=>a.id==='shy').content,'text:shy');assert.equal(h.persona().metadata.addons.find(a=>a.id===group.textAddonId).content,'text:shy');
+});
+
+test('clearing legacy text stops its automatic add-on immediately without clearing its original body', async () => {
+  const h=await harness({groupBase:true});await h.api.applyTagAutomation();h.api.mountEditor(h.editor);const field=h.editor.querySelector('[aria-label="Group add-on text for Adult"]');field.value='';field.dispatchEvent(new h.window.Event('input'));await h.api.flushGroupText('p:adult');
+  assert.equal(h.chats['chat-1'].metadata.persona_addon_states.p.shy,false);assert.equal(h.persona().metadata.addons.find(a=>a.id==='shy').content,'text:shy');
 });
 
 test('group base and age switch commit together, preserve avatars, and never modify persona defaults', async () => {
